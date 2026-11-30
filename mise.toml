@@ -1,0 +1,9 @@
+# Reproducible toolchain: `mise install` gives the exact versions pinned in mise.lock.
+[tools]
+node = "24.22.3"
+pnpm = "12.23.0"
+"github:casey/just" = "1.59.0"
+jq = "1.8.2"
+
+[settings]
+lockfile = true
