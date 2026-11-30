@@ -28,27 +28,39 @@ A replacement for `github.com/notifications` built on the REST API:
 
 ## Development
 
+Uses [pnpm](https://pnpm.io) and [just](https://just.systems).
+
 ```sh
-just install   # npm install (web-ext)
+just install   # pnpm install (web-ext, biome)
 just run       # temp Firefox profile, reloads when you edit files
-just lint      # same linter AMO uses
+just lint      # biome check + web-ext lint --warnings-as-errors (what AMO runs)
+just fmt       # biome auto-format / safe fixes
 ```
 
 Or load it by hand: `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" → pick
 `extension/manifest.json`. It goes away when Firefox restarts.
 
-## Installing on all your machines (self-distributed, signed)
+No build step: `extension/` is exactly what ships (plain ES modules, no bundler), so AMO doesn't
+need a separate source upload.
 
-Release Firefox only installs extensions signed by Mozilla. You don't have to publish publicly:
+## Publishing to addons.mozilla.org
+
+One-time:
 
 1. Make an AMO account and API key at <https://addons.mozilla.org/developers/addon/api/key/>.
-2. `set -x AMO_JWT_ISSUER …; set -x AMO_JWT_SECRET …` (fish)
-3. `just sign`. This uploads as **unlisted**, so it doesn't appear on AMO. Automated review
-   usually finishes in minutes, and the signed `.xpi` lands in `dist/`.
-4. On each machine, open the `.xpi` in Firefox (drag it in, or `File → Open File`) → Add.
+2. In fish: `set -Ux AMO_JWT_ISSUER user:…` and `set -Ux AMO_JWT_SECRET …`
 
-Every upload needs a new version, so run `just bump` before `just sign`.
+Each release:
 
-Updates: unlisted add-ons don't auto-update unless the manifest has
-`browser_specific_settings.gecko.update_url` pointing at an `updates.json` you host (e.g. a
-GitHub release or gist). Without it, install the new `.xpi` over the old one; settings are kept.
+```sh
+just bump      # AMO needs a new version number for every upload
+just publish   # lint, then submit as a public (listed) add-on
+```
+
+Listing text, categories, license and reviewer notes are in `amo-metadata.json`; web-ext sends
+them with the first listed submission. After that, edit the listing in the AMO developer hub
+(add screenshots there too). Automated validation takes minutes. A human review can take
+longer, and the add-on goes live once it passes. Every install auto-updates from AMO.
+
+`just sign-unlisted` gets you a signed `.xpi` in `dist/` for private use without a public
+listing.

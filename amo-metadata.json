@@ -1,0 +1,18 @@
+{
+  "categories": {
+    "firefox": ["alerts-updates", "web-development"]
+  },
+  "summary": {
+    "en-US": "A fast, repo-grouped replacement for GitHub's notifications page: every unread notification (no 25-item cap), instant mark read / done, bulk actions, filters and keyboard shortcuts."
+  },
+  "description": {
+    "en-US": "GitHub's notifications page shows 25 items at a time, splits a repo's notifications across pages, and makes you wait on every \"mark as read\" click. This add-on replaces it with a fast inbox built on the GitHub API.\n\n**What you get**\n\n- **Everything** unread, grouped by repository (most recent activity first). Each repo shows up to 25 items before a \"show more\" link (configurable).\n- **Instant actions**: mark read, done and unsubscribe update the page immediately. The API call runs in the background, and the row comes back if it fails.\n- \"Mark repo read\", select-all and \"Mark all read\" bulk actions.\n- Open / merged / closed / draft state and author for each item. Unread items link straight to the newest comment.\n- Filter by reason (mention, review requested, assigned…), type (PR, issue, release…) or text.\n- Keyboard driven: j/k, J/K, Enter, o, x, r, R, e, E, m, z, /, ? (press ? for the list).\n- Unread count on the toolbar button.\n- github.com/notifications, the bell icon and the \"g n\" shortcut open the inbox (can be turned off; add ?native=1 for GitHub's page).\n\n**Setup**\n\nThe add-on needs a **classic** GitHub personal access token with the *notifications* scope (add *repo* to see the state of private-repo items). The settings page links to a pre-filled token form. Fine-grained tokens can't use GitHub's notifications API.\n\n**Privacy**\n\nYour token is kept in this browser's local extension storage and sent only to api.github.com. The add-on has no servers, analytics or third-party requests.\n\nNot affiliated with or endorsed by GitHub."
+  },
+  "is_experimental": false,
+  "requires_payment": false,
+  "version": {
+    "license": "MIT",
+    "compatibility": ["firefox"],
+    "approval_notes": "Plain, unminified, unbundled JavaScript; no build step and no remote code. The add-on talks only to api.github.com (REST + GraphQL) using a personal access token the user pastes into the options page, which is stored in storage.local. The github.com content script only redirects github.com/notifications to the extension's own inbox page (via runtime message -> tabs.update); it does not read or modify page content. To test: create a classic token at https://github.com/settings/tokens/new?scopes=notifications with any GitHub account, paste it in the options page, then click the toolbar button."
+  }
+}
