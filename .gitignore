@@ -4,4 +4,4 @@ node_modules/
 dist/
 web-ext-artifacts/
 .amo-upload-uuid
-web-ext.config.ts
+.dev-profile/

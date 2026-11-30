@@ -1,0 +1,302 @@
+// End-to-end test in a real (headless) Firefox, driven over WebDriver BiDi.
+//
+// Installs the BUILT extension (.output/firefox-mv3) as a temporary add-on in a throwaway profile,
+// stores your token, opens the inbox against your real notifications, exercises it, checks the
+// github.com redirect, and saves screenshots to .output/screenshots/.
+//
+// Safety: mutating API calls are blocked twice: a BiDi network intercept fails every
+// non-GET request to api.github.com except GraphQL queries, and an in-page fetch guard records them
+// instead of sending. The guard is verified before anything that could mutate is pressed.
+//
+// Usage: GITHUB_TOKEN=… node tests/firefox.mjs [--dark] [--keep]
+//        FIREFOX=/path/to/firefox overrides the binary (default: firefox-developer-edition).
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const ROOT = resolve(import.meta.dirname, '..');
+const OUT = join(ROOT, '.output/firefox-mv3');
+const SHOTS = join(ROOT, '.output/screenshots');
+const FIREFOX = process.env.FIREFOX ?? 'firefox-developer-edition';
+const token = process.env.GITHUB_TOKEN;
+if (!token) throw new Error('GITHUB_TOKEN is required');
+const dark = process.argv.includes('--dark');
+const keep = process.argv.includes('--keep');
+
+const manifest = JSON.parse(readFileSync(join(OUT, 'manifest.json'), 'utf8'));
+const EXT_ID = manifest.browser_specific_settings.gecko.id;
+const UUID = '0b5e7a3c-1d2f-4e6a-9b8c-7d6e5f4a3b2c'; // fixed so moz-extension:// URLs are known
+const BASE = `moz-extension://${UUID}`;
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const step = (name, ok, extra = '') => {
+  console.log(`${ok ? '✓' : '✗'} ${name}${extra ? `  (${extra})` : ''}`);
+  assert.ok(ok, name);
+};
+
+// ---------------------------------------------------------------- launch Firefox
+
+const port = await new Promise((res) => {
+  const s = createServer().listen(0, '127.0.0.1', () => {
+    const { port } = s.address();
+    s.close(() => res(port));
+  });
+});
+const profile = mkdtempSync(join(tmpdir(), 'ghni-ff-'));
+const prefs = {
+  'extensions.webextensions.uuids': JSON.stringify({ [EXT_ID]: UUID }),
+  'browser.shell.checkDefaultBrowser': false,
+  'browser.startup.homepage_override.mstone': 'ignore',
+  'datareporting.policy.dataSubmissionEnabled': false,
+  'toolkit.telemetry.reportingpolicy.firstRun': false,
+  'ui.systemUsesDarkTheme': dark ? 1 : 0,
+  'layout.css.prefers-color-scheme.content-override': dark ? 0 : 1,
+};
+writeFileSync(
+  join(profile, 'user.js'),
+  Object.entries(prefs)
+    .map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`)
+    .join('\n'),
+);
+const ff = spawn(
+  FIREFOX,
+  [
+    '--headless',
+    '--width=1280',
+    '--height=900',
+    '--no-remote',
+    '--profile',
+    profile,
+    `--remote-debugging-port=${port}`,
+  ],
+  {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    // Needed to script extension (moz-extension://) pages. Only affects this throwaway instance.
+    env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' },
+  },
+);
+let stderr = '';
+ff.stderr.on('data', (d) => {
+  stderr += d;
+});
+const cleanup = () => {
+  ff.kill();
+  if (!keep) rmSync(profile, { recursive: true, force: true });
+};
+process.on('exit', cleanup);
+
+for (let i = 0; i < 100 && !stderr.includes('WebDriver BiDi listening'); i++) await wait(100);
+assert.ok(stderr.includes('WebDriver BiDi listening'), `Firefox didn't start BiDi:\n${stderr}`);
+
+// ---------------------------------------------------------------- BiDi client
+
+const ws = new WebSocket(`ws://127.0.0.1:${port}/session`);
+await new Promise((res, rej) => {
+  ws.onopen = res;
+  ws.onerror = rej;
+});
+let nextId = 0;
+const pending = new Map();
+const handlers = new Map();
+ws.onmessage = (ev) => {
+  const msg = JSON.parse(ev.data);
+  if (msg.type === 'event') handlers.get(msg.method)?.(msg.params);
+  else {
+    const p = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.type === 'error') p?.rej(new Error(`${msg.error}: ${msg.message}`));
+    else p?.res(msg.result);
+  }
+};
+const send = (method, params = {}) =>
+  new Promise((res, rej) => {
+    const id = ++nextId;
+    pending.set(id, { res, rej: (e) => rej(new Error(`${method}: ${e.message}`)) });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+
+await send('session.new', { capabilities: {} });
+const { extension } = await send('webExtension.install', { extensionData: { type: 'path', path: OUT } });
+step('extension installs as a temporary add-on', extension === EXT_ID, extension);
+
+// Network-level guard: block mutating calls to the API.
+const blocked = [];
+await send('session.subscribe', { events: ['network.beforeRequestSent'] });
+await send('network.addIntercept', {
+  phases: ['beforeRequestSent'],
+  urlPatterns: [{ type: 'pattern', protocol: 'https', hostname: 'api.github.com' }],
+});
+handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
+  if (!isBlocked) return;
+  const safe = request.method === 'GET' || (request.method === 'POST' && request.url.endsWith('/graphql'));
+  if (safe) await send('network.continueRequest', { request: request.request });
+  else {
+    blocked.push(`${request.method} ${request.url}`);
+    await send('network.failRequest', { request: request.request });
+  }
+});
+
+// BiDi may not navigate a tab to moz-extension:// directly. The background script opens the
+// options page on first install (no token yet), so attach to that tab and move between extension
+// pages with same-origin navigations from inside it.
+const allContexts = async () => (await send('browsingContext.getTree')).contexts;
+let ctx = null;
+for (let i = 0; i < 50 && !ctx; i++, await wait(200)) {
+  ctx = (await allContexts()).find((c) => c.url.startsWith(`${BASE}/options.html`))?.context ?? null;
+}
+assert.ok(ctx, 'options page did not open on install');
+
+const urlOf = async () => (await send('browsingContext.getTree', { root: ctx })).contexts[0].url;
+const navigate = (url) => send('browsingContext.navigate', { context: ctx, url, wait: 'complete' });
+const evaluate = async (expression) => {
+  const r = await send('script.evaluate', { target: { context: ctx }, expression, awaitPromise: true });
+  if (r.type === 'exception') throw new Error(`${expression}\n→ ${r.exceptionDetails.text}`);
+  return r.result.value;
+};
+/** Navigate within the extension origin (allowed, unlike BiDi navigation to moz-extension://). */
+const goExt = async (page) => {
+  await evaluate(`(location.href = ${JSON.stringify(page)}, true)`);
+  for (let i = 0; i < 50; i++, await wait(100)) {
+    try {
+      if ((await urlOf()) === `${BASE}/${page}` && (await evaluate('document.readyState')) === 'complete') return;
+    } catch {}
+  }
+  throw new Error(`navigation to ${page} timed out`);
+};
+const until = async (expr, ms = 30_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(200)) if (await evaluate(expr)) return true;
+  return false;
+};
+const NAMED_KEYS = { Escape: '', Enter: '' }; // WebDriver key codes
+const key = async (name) => {
+  const value = NAMED_KEYS[name] ?? name;
+  await send('input.performActions', {
+    context: ctx,
+    actions: [
+      {
+        type: 'key',
+        id: 'kbd',
+        actions: [
+          { type: 'keyDown', value },
+          { type: 'keyUp', value },
+        ],
+      },
+    ],
+  });
+  await wait(100);
+};
+const screenshot = async (name) => {
+  const { data } = await send('browsingContext.captureScreenshot', { context: ctx, origin: 'document' });
+  mkdirSync(SHOTS, { recursive: true });
+  const file = join(SHOTS, `${name}${dark ? '-dark' : ''}.png`);
+  writeFileSync(file, Buffer.from(data, 'base64'));
+  return file;
+};
+
+// ---------------------------------------------------------------- options page + token
+
+step(
+  'host permissions granted',
+  await evaluate(`browser.permissions.contains({ origins: ['https://api.github.com/*', 'https://github.com/*'] })`),
+);
+await evaluate(`browser.storage.local.set({ token: ${JSON.stringify(token)}, repoCap: 5 })`);
+await wait(300);
+await goExt('options.html');
+await until(`document.body.textContent.includes('Authenticated as')`, 15_000);
+step('options page validates the token', await evaluate(`document.body.textContent.includes('Authenticated as')`));
+console.log(`  screenshot: ${await screenshot('options')}`);
+
+// ---------------------------------------------------------------- inbox
+
+await goExt('inbox.html');
+// In-page guard (second layer): record mutating API calls instead of sending them.
+await evaluate(`(() => {
+  const real = window.fetch.bind(window);
+  window.__mutations = [];
+  window.fetch = (url, opts = {}) => {
+    const m = opts.method ?? 'GET';
+    if (m === 'GET' || String(url).endsWith('/graphql')) return real(url, opts);
+    window.__mutations.push(m + ' ' + String(url).replace('https://api.github.com', ''));
+    return Promise.resolve(new Response(null, { status: 205 }));
+  };
+  return true;
+})()`);
+await evaluate(`fetch('https://api.github.com/guard-check', { method: 'PATCH' })`);
+step('mutation guard active before interacting', await evaluate(`window.__mutations.includes('PATCH /guard-check')`));
+
+step('rows render', await until(`document.querySelectorAll('[data-row]').length > 0`));
+await until(
+  `document.querySelector('[data-row] .text-open, [data-row] .text-merged, [data-row] .text-closed')`,
+  15_000,
+);
+const stats = await evaluate(`JSON.stringify({
+  repos: document.querySelectorAll('section[data-repo]').length,
+  rows: document.querySelectorAll('[data-row]').length,
+  unread: document.querySelectorAll('[data-row][data-unread]').length,
+  icons: document.querySelectorAll('[data-row] svg').length,
+  title: document.title,
+  bodyBg: getComputedStyle(document.body).backgroundColor,
+})`);
+const s = JSON.parse(stats);
+step('inbox shows notifications', s.rows > 0, `${s.repos} repos, ${s.rows} rows, ${s.unread} unread`);
+step('octicons render', s.icons >= s.rows);
+step('tailwind theme applied', s.bodyBg !== 'rgba(0, 0, 0, 0)', s.bodyBg);
+console.log(`  screenshot: ${await screenshot('inbox')}`);
+
+await key('j');
+step('j focuses first row', await evaluate(`!!document.querySelector('[data-row][data-focused]')`));
+await key('j');
+await key('k');
+const focusedId = await evaluate(`document.querySelector('[data-row][data-focused]')?.dataset.row`);
+await key('?');
+step('? opens shortcut help', await evaluate(`!!document.querySelector('dialog[open]')`));
+console.log(`  screenshot: ${await screenshot('help')}`);
+await key('Escape');
+
+const unreadId = await evaluate(`document.querySelector('[data-row][data-unread]')?.dataset.row ?? ''`);
+if (unreadId && unreadId === focusedId) {
+  await key('r');
+  step(
+    'r marks focused row read (optimistic)',
+    await evaluate(`!document.querySelector('[data-row="${unreadId}"][data-unread]')`),
+  );
+}
+await key('x');
+step('x selects', await evaluate(`document.querySelectorAll('[data-row][data-selected]').length === 1`));
+console.log(`  screenshot: ${await screenshot('selected')}`);
+await key('Escape');
+step('Esc clears selection', await evaluate(`document.querySelectorAll('[data-row][data-selected]').length === 0`));
+const recorded = JSON.parse(await evaluate(`JSON.stringify(window.__mutations)`));
+
+// ---------------------------------------------------------------- github.com redirect
+
+await navigate('https://github.com/');
+await evaluate(
+  `(() => { const a = document.createElement('a'); a.href = '/notifications'; a.id = 'ghni-test'; a.textContent = 'n'; document.body.prepend(a); return true; })()`,
+);
+await evaluate(`document.getElementById('ghni-test').click()`);
+let url = '';
+for (let i = 0; i < 50 && !url.startsWith(BASE); i++) {
+  await wait(200);
+  url = await urlOf();
+}
+step('clicking a /notifications link on github.com opens the inbox', url === `${BASE}/inbox.html`, url);
+
+await navigate('https://github.com/?native=1');
+await evaluate(
+  `(() => { const a = document.createElement('a'); a.href = '/notifications'; a.id = 'ghni-test'; a.textContent = 'n'; document.body.prepend(a); return true; })()`,
+);
+await evaluate(`document.getElementById('ghni-test').addEventListener('click', e => e.preventDefault()); true`);
+await evaluate(`document.getElementById('ghni-test').click()`);
+await wait(1000);
+url = await urlOf();
+step('?native=1 disables the redirect for the tab', url.startsWith('https://github.com/'), url);
+
+console.log('\nintercepted by in-page guard (not sent):');
+for (const m of recorded) console.log(`  ${m}`);
+console.log('blocked at network level:', blocked.length ? blocked : 'none');
+ws.close();
+process.exit(0);

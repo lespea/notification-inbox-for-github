@@ -38,7 +38,8 @@ src/
   lib/              api.ts (REST/GraphQL client), enrich.ts, inbox.svelte.ts (state + actions), …
 public/icon.svg
 scripts/lint-addon.sh   Mozilla add-on lint with a one-entry allowlist (see the script)
-tests/smoke.mjs         headless test of the built inbox against live data
+tests/smoke.mjs         fast headless-DOM test of the built inbox against live data
+tests/firefox.mjs       real Firefox (WebDriver BiDi) end-to-end test + screenshots
 ```
 
 ## Building from source
@@ -58,22 +59,34 @@ Or with just (every recipe runs through `mise exec`, so shell activation is opti
 ```sh
 just install   # mise install + pnpm install --frozen-lockfile
 just build     # → .output/firefox-mv3 (unminified)
-just dev       # temp Firefox profile with hot reload
+just dev       # hot reload in Firefox Developer Edition, persistent profile in .dev-profile/
+just run       # same, built once, no hot reload
 just lint      # build + svelte-check + biome + Mozilla add-on linter (strict)
 just fmt       # biome auto-format / safe fixes
-just smoke     # headless test against your real notifications (mutations intercepted, never sent)
+just smoke     # fast headless-DOM test against your real notifications
+just e2e       # real headless Firefox Developer Edition test + screenshots (add --dark)
+just xpi       # unsigned .xpi in dist/ for a permanent Developer Edition install
 just update    # bump mise.lock (project tools only) and npm deps within package.json ranges
 ```
 
-`just dev` / `just run` need Firefox on your PATH. Otherwise create a git-ignored
-`web-ext.config.ts`:
+`smoke` and `e2e` use `$GITHUB_TOKEN` (or `gh auth token`) and only read from GitHub: every
+mutating call is intercepted and never sent. `e2e` blocks them both in the page and at the
+network layer, and checks the guard works before pressing anything.
 
-```ts
-import { defineWebExtConfig } from 'wxt';
-export default defineWebExtConfig({ binaries: { firefox: 'firefox-developer-edition' } });
-```
+The dev/test recipes use Firefox Developer Edition (`web-ext.config.ts`). Set
+`FIREFOX=/path/to/firefox` to use another build.
 
-Or load it by hand: `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" → pick
+### Using it day to day before AMO approval
+
+Developer Edition (and Nightly) can install unsigned add-ons permanently:
+
+1. `about:config` → set `xpinstall.signatures.required` to `false`
+2. `just xpi`
+3. `about:addons` → gear icon → "Install Add-on From File…" → pick
+   `dist/notification-inbox-for-github-<version>-unsigned.xpi`
+
+Repeat steps 2–3 to update; settings and token are kept. For a one-off session you can also
+use `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" →
 `.output/firefox-mv3/manifest.json`.
 
 ## Publishing to addons.mozilla.org

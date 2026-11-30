@@ -14,8 +14,10 @@ install:
     mise install
     {{ pnpm }} install --frozen-lockfile
 
-# Dev mode: temp Firefox profile with hot reload. Set the binary in web-ext.config.ts if needed.
+# Dev mode with hot reload in Firefox Developer Edition (override with $FIREFOX), using a
+# persistent profile in .dev-profile/ so your token survives restarts.
 dev:
+    mkdir -p .dev-profile
     {{ pnpm }} exec wxt -b firefox
 
 # Production build into .output/firefox-mv3
@@ -32,9 +34,20 @@ lint: build
 fmt:
     {{ pnpm }} exec biome check --write .
 
-# Run the built extension in a temp Firefox profile (no hot reload)
+# Run the built extension (no hot reload) in Developer Edition with the persistent dev profile
 run *args: build
-    {{ pnpm }} exec web-ext run --source-dir {{ output }} {{ args }}
+    mkdir -p .dev-profile
+    {{ pnpm }} exec web-ext run --source-dir {{ output }} --firefox "${FIREFOX:-firefoxdeveloperedition}" \
+        --firefox-profile .dev-profile --keep-profile-changes {{ args }}
+
+# Unsigned .xpi in dist/ for a permanent install in Developer Edition / Nightly
+# (about:config → xpinstall.signatures.required = false, then about:addons → Install Add-on From File)
+xpi: lint
+    {{ pnpm }} exec wxt zip -b firefox
+    mkdir -p dist
+    cp ".output/notification-inbox-for-github-$(jq -r .version package.json)-firefox.zip" \
+        "dist/notification-inbox-for-github-$(jq -r .version package.json)-unsigned.xpi"
+    @ls -1 dist/*-unsigned.xpi | tail -1
 
 # Extension zip + AMO source zip in .output/
 zip: lint
@@ -69,3 +82,9 @@ smoke *args: build
 update:
     mise up $(mise ls --current --json | jq -r --arg f "$PWD/mise.toml" 'to_entries | map(select(any(.value[]; .source.path == $f))) | map(.key) | join(" ")')
     {{ pnpm }} update
+
+# End-to-end test in real headless Firefox Developer Edition (WebDriver BiDi) against your real
+# notifications; mutations are blocked. Screenshots land in .output/screenshots/. Pass --dark too.
+e2e *args: build
+    GITHUB_TOKEN="${GITHUB_TOKEN:-$(gh auth token)}" FIREFOX="${FIREFOX:-firefox-developer-edition}" \
+        {{ pnpm }} exec node tests/firefox.mjs {{ args }}
