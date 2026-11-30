@@ -43,8 +43,8 @@ tests/smoke.mjs         headless test of the built inbox against live data
 
 ## Building from source
 
-The toolchain is pinned with [mise](https://mise.jdx.dev) (`mise.toml` + `mise.lock`: Node,
-pnpm, just, jq) and dependencies with `pnpm-lock.yaml`. Builds are reproducible: the same
+The toolchain is pinned with [mise](https://mise.jdx.dev) (`mise.toml` asks for Node LTS and the
+latest pnpm, just and jq; the committed `mise.lock` pins exact versions) and dependencies with `pnpm-lock.yaml`. Builds are reproducible: the same
 sources give byte-identical output.
 
 ```sh
@@ -62,6 +62,7 @@ just dev       # temp Firefox profile with hot reload
 just lint      # build + svelte-check + biome + Mozilla add-on linter (strict)
 just fmt       # biome auto-format / safe fixes
 just smoke     # headless test against your real notifications (mutations intercepted, never sent)
+just update    # bump mise.lock (project tools only) and npm deps within package.json ranges
 ```
 
 `just dev` / `just run` need Firefox on your PATH. Otherwise create a git-ignored

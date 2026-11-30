@@ -63,3 +63,9 @@ sign-unlisted: zip
 # never sent). Uses $GITHUB_TOKEN, or the gh CLI's token if that's unset.
 smoke *args: build
     GITHUB_TOKEN="${GITHUB_TOKEN:-$(gh auth token)}" {{ pnpm }} exec node tests/smoke.mjs {{ args }}
+
+# Bump the toolchain in mise.lock (only this project's tools; a bare `mise up` would also
+# upgrade globally configured tools) and npm deps within their package.json ranges.
+update:
+    mise up $(mise ls --current --json | jq -r --arg f "$PWD/mise.toml" 'to_entries | map(select(any(.value[]; .source.path == $f))) | map(.key) | join(" ")')
+    {{ pnpm }} update
