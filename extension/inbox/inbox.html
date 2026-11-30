@@ -1,28 +1,30 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Notifications</title>
-    <link rel="icon" href="../icons/icon.svg" />
-    <link rel="stylesheet" href="inbox.css" />
+    <link rel="icon" href="../icons/icon.svg">
+    <link rel="stylesheet" href="inbox.css">
     <script type="module" src="inbox.js"></script>
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
-        <img src="../icons/icon.svg" alt="" width="22" height="22" />
+        <img src="../icons/icon.svg" alt="" width="22" height="22">
         <h1>Notifications</h1>
         <span id="count" class="pill"></span>
       </div>
-      <input id="filter" type="search" placeholder="Filter title / repo / #number   ( / )" autocomplete="off" />
-      <label class="toggle"><input type="checkbox" id="showRead" /> Show read</label>
-      <button id="refresh" class="btn icon-btn" title="Refresh (.)"></button>
+      <input id="filter" type="search" placeholder="Filter title / repo / #number   ( / )" autocomplete="off">
+      <label class="toggle"><input type="checkbox" id="showRead"> Show read</label>
+      <button type="button" id="refresh" class="btn icon-btn" title="Refresh (.)"></button>
       <span id="status" class="status"></span>
       <nav class="links">
-        <button id="helpBtn" class="link-btn" title="Keyboard shortcuts (?)">Keys</button>
-        <a href="https://github.com/notifications?native=1" title="Open GitHub's own page (no redirect for this tab)">GitHub view</a>
-        <a id="optionsLink" href="#">Settings</a>
+        <button type="button" id="helpBtn" class="link-btn" title="Keyboard shortcuts (?)">Keys</button>
+        <a href="https://github.com/notifications?native=1" title="Open GitHub's own page (no redirect for this tab)"
+          >GitHub view</a
+        >
+        <button type="button" class="link-btn" data-open-options>Settings</button>
       </nav>
     </header>
 
@@ -37,23 +39,68 @@
     <dialog id="help">
       <h2>Keyboard shortcuts</h2>
       <table>
-        <tr><td><kbd>j</kbd> / <kbd>k</kbd></td><td>Next / previous notification</td></tr>
-        <tr><td><kbd>J</kbd> / <kbd>K</kbd></td><td>Next / previous repo</td></tr>
-        <tr><td><kbd>Enter</kbd></td><td>Open (new tab)</td></tr>
-        <tr><td><kbd>o</kbd></td><td>Open in background tab</td></tr>
-        <tr><td><kbd>x</kbd></td><td>Select / deselect</td></tr>
-        <tr><td><kbd>*</kbd></td><td>Select all visible / none</td></tr>
-        <tr><td><kbd>r</kbd></td><td>Mark read (selection or focused)</td></tr>
-        <tr><td><kbd>R</kbd></td><td>Mark whole repo read</td></tr>
-        <tr><td><kbd>e</kbd></td><td>Done (selection or focused)</td></tr>
-        <tr><td><kbd>E</kbd></td><td>Done for whole repo</td></tr>
-        <tr><td><kbd>m</kbd></td><td>Unsubscribe + done</td></tr>
-        <tr><td><kbd>z</kbd> / <kbd>Z</kbd></td><td>Collapse repo / expand all</td></tr>
-        <tr><td><kbd>/</kbd></td><td>Filter</td></tr>
-        <tr><td><kbd>.</kbd></td><td>Refresh</td></tr>
-        <tr><td><kbd>Esc</kbd></td><td>Clear selection / filter focus</td></tr>
+        <tr>
+          <td><kbd>j</kbd> / <kbd>k</kbd></td>
+          <td>Next / previous notification</td>
+        </tr>
+        <tr>
+          <td><kbd>J</kbd> / <kbd>K</kbd></td>
+          <td>Next / previous repo</td>
+        </tr>
+        <tr>
+          <td><kbd>Enter</kbd></td>
+          <td>Open (new tab)</td>
+        </tr>
+        <tr>
+          <td><kbd>o</kbd></td>
+          <td>Open in background tab</td>
+        </tr>
+        <tr>
+          <td><kbd>x</kbd></td>
+          <td>Select / deselect</td>
+        </tr>
+        <tr>
+          <td><kbd>*</kbd></td>
+          <td>Select all visible / none</td>
+        </tr>
+        <tr>
+          <td><kbd>r</kbd></td>
+          <td>Mark read (selection or focused)</td>
+        </tr>
+        <tr>
+          <td><kbd>R</kbd></td>
+          <td>Mark whole repo read</td>
+        </tr>
+        <tr>
+          <td><kbd>e</kbd></td>
+          <td>Done (selection or focused)</td>
+        </tr>
+        <tr>
+          <td><kbd>E</kbd></td>
+          <td>Done for whole repo</td>
+        </tr>
+        <tr>
+          <td><kbd>m</kbd></td>
+          <td>Unsubscribe + done</td>
+        </tr>
+        <tr>
+          <td><kbd>z</kbd> / <kbd>Z</kbd></td>
+          <td>Collapse repo / expand all</td>
+        </tr>
+        <tr>
+          <td><kbd>/</kbd></td>
+          <td>Filter</td>
+        </tr>
+        <tr>
+          <td><kbd>.</kbd></td>
+          <td>Refresh</td>
+        </tr>
+        <tr>
+          <td><kbd>Esc</kbd></td>
+          <td>Clear selection / filter focus</td>
+        </tr>
       </table>
-      <form method="dialog"><button class="btn">Close</button></form>
+      <form method="dialog"><button type="submit" class="btn">Close</button></form>
     </dialog>
   </body>
 </html>

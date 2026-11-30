@@ -21,10 +21,17 @@ async function testToken(token) {
   status(el, 'Testing…');
   try {
     const { user, scopes } = await new GitHub(token).user();
-    const list = scopes.split(',').map((s) => s.trim()).filter(Boolean);
+    const list = scopes
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
     const hasNotif = list.includes('notifications') || list.includes('repo');
     if (!list.length && token.startsWith('github_pat_')) {
-      return status(el, `Authenticated as ${user.login}, but this is a fine-grained token; the notifications API needs a classic one.`, 'err');
+      return status(
+        el,
+        `Authenticated as ${user.login}, but this is a fine-grained token; the notifications API needs a classic one.`,
+        'err',
+      );
     }
     status(
       el,

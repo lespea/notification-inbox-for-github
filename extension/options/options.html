@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Notification Inbox settings</title>
-    <link rel="icon" href="../icons/icon.svg" />
-    <link rel="stylesheet" href="../inbox/inbox.css" />
-    <link rel="stylesheet" href="options.css" />
+    <link rel="icon" href="../icons/icon.svg">
+    <link rel="stylesheet" href="../inbox/inbox.css">
+    <link rel="stylesheet" href="options.css">
     <script type="module" src="options.js"></script>
   </head>
   <body>
@@ -14,37 +14,58 @@
       <h1>Notification Inbox settings</h1>
 
       <section id="permBox" class="card warn" hidden>
-        <p>Firefox hasn't granted access to <code>github.com</code> / <code>api.github.com</code> yet. The extension can't do anything without it.</p>
-        <button id="grant" class="btn">Grant access</button>
+        <p>
+          Firefox hasn't granted access to <code>github.com</code> / <code>api.github.com</code> yet. The extension
+          can't do anything without it.
+        </p>
+        <button type="button" id="grant" class="btn">Grant access</button>
       </section>
 
       <section class="card">
         <h2>GitHub token</h2>
         <p>
-          The notifications API needs a <strong>classic</strong> personal access token (fine-grained tokens can't
-          read notifications). Give it the <code>notifications</code> scope, plus <code>repo</code> if you want
+          The notifications API needs a <strong>classic</strong> personal access token (fine-grained tokens can't read
+          notifications). Give it the <code>notifications</code> scope, plus <code>repo</code> if you want
           open/merged/closed state for private repos.
-          <a id="newToken" target="_blank" rel="noopener" href="https://github.com/settings/tokens/new?scopes=notifications,repo&description=Notification%20Inbox%20(Firefox)">Create one →</a>
+          <a
+            id="newToken"
+            target="_blank"
+            rel="noopener"
+            href="https://github.com/settings/tokens/new?scopes=notifications,repo&description=Notification%20Inbox%20(Firefox)"
+            >Create one →</a
+          >
         </p>
         <div class="field-row">
-          <input id="token" type="password" placeholder="ghp_…" autocomplete="off" spellcheck="false" />
-          <button id="saveToken" class="btn">Save &amp; test</button>
+          <input id="token" type="password" placeholder="ghp_…" autocomplete="off" spellcheck="false">
+          <button type="button" id="saveToken" class="btn">Save &amp; test</button>
         </div>
         <p id="tokenStatus" class="status-line"></p>
-        <p class="dim small">Stored only in this browser profile's extension storage and sent only to api.github.com.</p>
+        <p class="dim small">
+          Stored only in this browser profile's extension storage and sent only to api.github.com.
+        </p>
       </section>
 
       <section class="card">
         <h2>Behaviour</h2>
-        <label class="check"><input type="checkbox" id="takeover" /> Replace <code>github.com/notifications</code> with this inbox (bell icon, <kbd>g</kbd> <kbd>n</kbd>, direct links)</label>
-        <label class="check"><input type="checkbox" id="markReadOnOpen" /> Mark a notification read when I open it</label>
-        <label class="check"><input type="checkbox" id="openInBackground" /> Clicking a notification opens it in a background tab</label>
-        <label class="num">Show up to <input type="number" id="repoCap" min="1" max="500" /> notifications per repo before "show more"</label>
-        <label class="num">Check for new notifications every <input type="number" id="pollMinutes" min="1" max="60" /> minute(s)</label>
+        <label class="check"
+          ><input type="checkbox" id="takeover"> Replace <code>github.com/notifications</code> with this inbox (bell
+          icon, <kbd>g</kbd> <kbd>n</kbd>, direct links)</label
+        >
+        <label class="check"><input type="checkbox" id="markReadOnOpen"> Mark a notification read when I open it</label>
+        <label class="check"
+          ><input type="checkbox" id="openInBackground"> Clicking a notification opens it in a background tab</label
+        >
+        <label class="num"
+          >Show up to <input type="number" id="repoCap" min="1" max="500"> notifications per repo before "show
+          more"</label
+        >
+        <label class="num"
+          >Check for new notifications every <input type="number" id="pollMinutes" min="1" max="60"> minute(s)</label
+        >
         <p id="saved" class="status-line"></p>
       </section>
 
-      <p><a id="openInbox" href="#">Open the inbox →</a></p>
+      <p><button type="button" id="openInbox" class="link-btn">Open the inbox →</button></p>
     </main>
   </body>
 </html>

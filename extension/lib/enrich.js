@@ -28,7 +28,8 @@ function toInfo(node) {
       return {
         url,
         author,
-        state: node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : node.isDraft ? 'draft' : 'open',
+        state:
+          node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : node.isDraft ? 'draft' : 'open',
       };
     default: // Discussion (fragment has no __typename)
       return { url, author, state: node.closed ? 'closed' : node.isAnswered ? 'answered' : 'open' };
@@ -59,10 +60,7 @@ export class Enricher {
     for (const n of [...gql, ...rel]) this.cache.set(this.key(n), {});
     const chunks = [];
     for (let i = 0; i < gql.length; i += CHUNK) chunks.push(gql.slice(i, i + CHUNK));
-    await Promise.all([
-      runPool(chunks, (c) => this.runChunk(c), 3),
-      runPool(rel, (n) => this.runRelease(n), 4),
-    ]);
+    await Promise.all([runPool(chunks, (c) => this.runChunk(c), 3), runPool(rel, (n) => this.runRelease(n), 4)]);
     return true;
   }
 
@@ -89,7 +87,7 @@ export class Enricher {
       q += '}';
       ri++;
     }
-    q += '}' + FRAGMENTS;
+    q += `}${FRAGMENTS}`;
     const res = await this.gh.graphql(q);
     for (const { n, r, a } of slots) {
       this.cache.set(this.key(n), toInfo(res.data?.[r]?.[a]));

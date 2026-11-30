@@ -2,11 +2,10 @@ import { GitHub, runPool } from '../lib/api.js';
 import { Enricher } from '../lib/enrich.js';
 import { getSettings, setSettings } from '../lib/settings.js';
 import { latestCommentUrl, subjectHtmlUrl, subjectNumber } from '../lib/urls.js';
-import { ICONS, typeIcon } from './icons.js';
+import { h } from './dom.js';
+import { icon, typeIconName } from './icons.js';
 
 const $ = (s) => document.querySelector(s);
-const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
 
 const REASONS = {
   approval_requested: 'Approval requested',
@@ -65,7 +64,7 @@ const list = $('#list');
 async function init() {
   S.settings = await getSettings();
   $('#showRead').checked = S.settings.showRead;
-  $('#refresh').innerHTML = ICONS.refresh;
+  $('#refresh').append(icon('refresh'));
   setupClient();
   render();
   load({ full: true });
@@ -78,11 +77,8 @@ function setupClient() {
   S.items.clear();
   S.localRead.clear();
   S.selected.clear();
-  if (!S.gh) {
-    showNotice(
-      `No GitHub token configured. <a href="#" data-open-options>Open settings</a> to add one.`,
-    );
-  } else hideNotice();
+  if (S.gh) hideNotice();
+  else showNotice('No GitHub token configured. ', optionsLink('Open settings'), ' to add one.');
 }
 
 let pollTimer = null;
@@ -116,12 +112,12 @@ async function load({ full }) {
       }
       next.set(n.id, n);
     }
-    if (!full) {
+    if (full) {
+      for (const id of S.localRead.keys()) if (!next.has(id)) S.localRead.delete(id);
+    } else {
       for (const [id, n] of S.items) {
         if (!next.has(id) && !n.unread && S.localRead.has(id)) next.set(id, n);
       }
-    } else {
-      for (const id of S.localRead.keys()) if (!next.has(id)) S.localRead.delete(id);
     }
 
     const prevFocus = S.focusId;
@@ -133,10 +129,8 @@ async function load({ full }) {
     if (prevFocus && !S.nav.includes(prevFocus) && prevIdx >= 0) {
       setFocus(S.nav[Math.min(prevIdx, S.nav.length - 1)] ?? null, false);
     }
-    hideNotice();
-    if (truncated) {
-      showNotice(`Showing the first ${items.length} notifications (page limit reached).`);
-    }
+    if (truncated) showNotice(`Showing the first ${items.length} notifications (page limit reached).`);
+    else hideNotice();
     pushBadge();
     setStatus(`Updated ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
 
@@ -145,7 +139,7 @@ async function load({ full }) {
   } catch (e) {
     console.error(e);
     if (e.status === 401) {
-      showNotice(`GitHub rejected the token (401). <a href="#" data-open-options>Check settings</a>.`);
+      showNotice('GitHub rejected the token (401). ', optionsLink('Check settings'), '.');
     } else {
       toast(`Refresh failed: ${e.message}`, 'error');
     }
@@ -234,15 +228,18 @@ function relTime(iso) {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
 }
 
+/** Icon + label button content. */
+const label = (name, text) => [icon(name), h('span', {}, text)];
+
 function render() {
   S.view = buildGroups();
   const nav = [];
-  const html = S.view.map((g) => renderGroup(g, nav)).join('');
+  const groups = S.view.map((g) => renderGroup(g, nav));
   S.nav = nav;
   const scroll = window.scrollY;
-  list.innerHTML = html || renderEmpty();
+  if (groups.length) list.replaceChildren(...groups);
+  else list.replaceChildren(...[renderEmpty()].filter(Boolean));
   window.scrollTo(0, scroll);
-  for (const el of list.querySelectorAll('[data-indeterminate="true"]')) el.indeterminate = true;
   if (S.focusId && !S.items.has(S.focusId)) S.focusId = null;
   applyFocus();
   renderChips();
@@ -251,11 +248,11 @@ function render() {
 }
 
 function renderEmpty() {
-  if (!S.gh) return '';
-  if (S.loading && !S.items.size) return `<div class="empty">Loading…</div>`;
-  if (S.items.size && filtersActive()) return `<div class="empty">Nothing matches the current filters.</div>`;
-  if (!S.lastFetch) return '';
-  return `<div class="empty"><div class="big">${ICONS.check}</div>All caught up.</div>`;
+  if (!S.gh) return null;
+  if (S.loading && !S.items.size) return h('div', { class: 'empty' }, 'Loading…');
+  if (S.items.size && filtersActive()) return h('div', { class: 'empty' }, 'Nothing matches the current filters.');
+  if (!S.lastFetch) return null;
+  return h('div', { class: 'empty' }, h('div', { class: 'big' }, icon('check')), 'All caught up.');
 }
 
 function renderGroup(g, nav) {
@@ -264,23 +261,64 @@ function renderGroup(g, nav) {
   for (const n of shown) nav.push(n.id);
   const nSel = g.items.filter((n) => S.selected.has(n.id)).length;
   const hidden = g.items.length - shown.length;
-  const cap = S.settings.repoCap;
   const avatar = g.repository.owner?.avatar_url;
-  return `<section class="group${collapsed ? ' collapsed' : ''}" data-repo="${esc(g.repo)}">
-  <header class="group-head">
-    <button class="chev" data-act="collapse" title="Collapse / expand (z)">${ICONS.chevron}</button>
-    <input type="checkbox" data-act="select-group" title="Select all in repo" ${nSel && nSel === g.items.length ? 'checked' : ''} data-indeterminate="${nSel > 0 && nSel < g.items.length}">
-    ${avatar ? `<img class="avatar" src="${esc(avatar)}&s=40" alt="" loading="lazy">` : ''}
-    <a class="repo-name" href="${esc(g.repository.html_url)}" target="_blank" rel="noopener">${esc(g.repo)}</a>
-    <span class="pill" title="unread / total">${g.unread}${g.unread !== g.items.length ? `<span class="dim"> / ${g.items.length}</span>` : ''}</span>
-    <span class="spacer"></span>
-    <button class="btn small" data-act="group-read" title="Mark everything in this repo read (R)" ${g.unread ? '' : 'disabled'}>${ICONS.check}<span>Mark repo read</span></button>
-    <button class="btn small" data-act="group-done" title="Mark everything in this repo done (E)">${ICONS.done}<span>Done</span></button>
-  </header>
-  ${collapsed ? '' : `<ul class="rows">${shown.map(renderRow).join('')}</ul>`}
-  ${!collapsed && hidden > 0 ? `<button class="more" data-act="expand">Show ${hidden} more</button>` : ''}
-  ${!collapsed && hidden === 0 && g.items.length > cap ? `<button class="more" data-act="expand">Show fewer</button>` : ''}
-</section>`;
+
+  let more = null;
+  if (!collapsed && hidden > 0) more = `Show ${hidden} more`;
+  else if (!collapsed && g.items.length > S.settings.repoCap) more = 'Show fewer';
+
+  return h(
+    'section',
+    { class: `group${collapsed ? ' collapsed' : ''}`, dataset: { repo: g.repo } },
+    h(
+      'header',
+      { class: 'group-head' },
+      h(
+        'button',
+        { type: 'button', class: 'chev', dataset: { act: 'collapse' }, title: 'Collapse / expand (z)' },
+        icon('chevron'),
+      ),
+      h('input', {
+        type: 'checkbox',
+        dataset: { act: 'select-group' },
+        title: 'Select all in repo',
+        checked: nSel > 0 && nSel === g.items.length,
+        indeterminate: nSel > 0 && nSel < g.items.length,
+      }),
+      avatar && h('img', { class: 'avatar', src: `${avatar}&s=40`, alt: '', loading: 'lazy' }),
+      h('a', { class: 'repo-name', href: g.repository.html_url, target: '_blank', rel: 'noopener' }, g.repo),
+      h(
+        'span',
+        { class: 'pill', title: 'unread / total' },
+        String(g.unread),
+        g.unread !== g.items.length && h('span', { class: 'dim' }, ` / ${g.items.length}`),
+      ),
+      h('span', { class: 'spacer' }),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn small',
+          dataset: { act: 'group-read' },
+          title: 'Mark everything in this repo read (R)',
+          disabled: !g.unread,
+        },
+        label('check', 'Mark repo read'),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn small',
+          dataset: { act: 'group-done' },
+          title: 'Mark everything in this repo done (E)',
+        },
+        label('done', 'Done'),
+      ),
+    ),
+    !collapsed && h('ul', { class: 'rows' }, shown.map(renderRow)),
+    more && h('button', { type: 'button', class: 'more', dataset: { act: 'expand' } }, more),
+  );
 }
 
 function renderRow(n) {
@@ -288,25 +326,47 @@ function renderRow(n) {
   const state = info.state ?? '';
   const num = subjectNumber(n);
   const type = n.subject.type;
-  const stateTxt = state ? ` (${state.replace('_', ' ')})` : '';
-  return `<li class="row${n.unread ? ' unread' : ' read'}${S.selected.has(n.id) ? ' selected' : ''}" data-id="${esc(n.id)}">
-  <input type="checkbox" data-act="select" ${S.selected.has(n.id) ? 'checked' : ''}>
-  <span class="type-icon st-${esc(state || 'none')}" title="${esc(typeLabel(type) + stateTxt)}">${typeIcon(type, state)}</span>
-  <div class="main">
-    <a class="title" href="${esc(rowUrl(n))}" data-act="open" target="_blank" rel="noopener">${esc(n.subject.title)}</a>
-    <div class="meta">
-      ${num ? `<span class="num">#${num}</span>` : ''}
-      <span class="reason r-${esc(n.reason)}">${esc(reasonLabel(n.reason))}</span>
-      ${info.author ? `<span class="author">${esc(info.author)}</span>` : ''}
-    </div>
-  </div>
-  <time datetime="${esc(n.updated_at)}" title="${esc(new Date(n.updated_at).toLocaleString())}">${relTime(n.updated_at)}</time>
-  <div class="actions">
-    <button class="icon-btn" data-act="read" title="Mark read (r)" ${n.unread ? '' : 'disabled'}>${ICONS.check}</button>
-    <button class="icon-btn" data-act="done" title="Done (e)">${ICONS.done}</button>
-    <button class="icon-btn" data-act="mute" title="Unsubscribe (m)">${ICONS.mute}</button>
-  </div>
-</li>`;
+  const selected = S.selected.has(n.id);
+  const actionBtn = (act, name, title, disabled = false) =>
+    h('button', { type: 'button', class: 'icon-btn', dataset: { act }, title, disabled }, icon(name));
+
+  return h(
+    'li',
+    { class: `row ${n.unread ? 'unread' : 'read'}${selected ? ' selected' : ''}`, dataset: { id: n.id } },
+    h('input', { type: 'checkbox', dataset: { act: 'select' }, checked: selected }),
+    h(
+      'span',
+      {
+        class: `type-icon st-${state || 'none'}`,
+        title: typeLabel(type) + (state ? ` (${state.replace('_', ' ')})` : ''),
+      },
+      icon(typeIconName(type, state)),
+    ),
+    h(
+      'div',
+      { class: 'main' },
+      h(
+        'a',
+        { class: 'title', href: rowUrl(n), dataset: { act: 'open' }, target: '_blank', rel: 'noopener' },
+        n.subject.title,
+      ),
+      h(
+        'div',
+        { class: 'meta' },
+        num && h('span', { class: 'num' }, `#${num}`),
+        h('span', { class: `reason r-${n.reason}` }, reasonLabel(n.reason)),
+        info.author && h('span', { class: 'author' }, info.author),
+      ),
+    ),
+    h('time', { datetime: n.updated_at, title: new Date(n.updated_at).toLocaleString() }, relTime(n.updated_at)),
+    h(
+      'div',
+      { class: 'actions' },
+      actionBtn('read', 'check', 'Mark read (r)', !n.unread),
+      actionBtn('done', 'done', 'Done (e)'),
+      actionBtn('mute', 'mute', 'Unsubscribe (m)'),
+    ),
+  );
 }
 
 function chipCounts(key) {
@@ -319,47 +379,75 @@ function chipCounts(key) {
 }
 
 function renderChips() {
+  const box = $('#chips');
   if (!S.items.size) {
-    $('#chips').innerHTML = '';
+    box.replaceChildren();
     return;
   }
-  const chip = (kind, value, label, count, on) =>
-    `<button class="chip${on ? ' on' : ''}" data-chip="${kind}" data-value="${esc(value)}">${esc(label)} <span class="dim">${count}</span></button>`;
-  const reasons = chipCounts((n) => n.reason)
-    .map(([r, c]) => chip('reason', r, reasonLabel(r), c, S.reasons.has(r)))
-    .join('');
-  const types = chipCounts((n) => n.subject.type)
-    .map(([t, c]) => chip('type', t, typeLabel(t), c, S.types.has(t)))
-    .join('');
-  const clear = filtersActive() ? `<button class="chip clear" data-chip="clear">Clear filters</button>` : '';
-  $('#chips').innerHTML = `<div class="chip-row"><span class="chip-label">Reason</span>${reasons}</div>
-<div class="chip-row"><span class="chip-label">Type</span>${types}${clear}</div>`;
+  const chip = (kind, value, text, count, on) =>
+    h(
+      'button',
+      { type: 'button', class: `chip${on ? ' on' : ''}`, dataset: { chip: kind, value } },
+      `${text} `,
+      h('span', { class: 'dim' }, String(count)),
+    );
+  box.replaceChildren(
+    h(
+      'div',
+      { class: 'chip-row' },
+      h('span', { class: 'chip-label' }, 'Reason'),
+      chipCounts((n) => n.reason).map(([r, c]) => chip('reason', r, reasonLabel(r), c, S.reasons.has(r))),
+    ),
+    h(
+      'div',
+      { class: 'chip-row' },
+      h('span', { class: 'chip-label' }, 'Type'),
+      chipCounts((n) => n.subject.type).map(([t, c]) => chip('type', t, typeLabel(t), c, S.types.has(t))),
+      filtersActive() &&
+        h('button', { type: 'button', class: 'chip clear', dataset: { chip: 'clear' } }, 'Clear filters'),
+    ),
+  );
 }
 
 function renderBulk() {
   const bar = $('#bulkbar');
   if (!S.items.size) {
-    bar.innerHTML = '';
+    bar.replaceChildren();
     return;
   }
   const ids = visibleIds();
   const nSel = S.selected.size;
   const unreadVisible = ids.filter((id) => S.items.get(id)?.unread).length;
   const all = nSel > 0 && ids.every((id) => S.selected.has(id));
-  bar.innerHTML = `<label class="selall"><input type="checkbox" data-bulk="select-all" ${all ? 'checked' : ''}> ${nSel ? `${nSel} selected` : 'Select all'}</label>
-${
-  nSel
-    ? `<button class="btn" data-bulk="read">${ICONS.check}<span>Mark read</span></button>
-       <button class="btn" data-bulk="done">${ICONS.done}<span>Done</span></button>
-       <button class="btn" data-bulk="mute">${ICONS.mute}<span>Unsubscribe</span></button>
-       <button class="btn ghost" data-bulk="clear">Clear selection</button>`
-    : `<button class="btn" data-bulk="all-read" ${unreadVisible ? '' : 'disabled'}>${ICONS.check}<span>Mark all ${unreadVisible} read</span></button>`
-}
-<span class="spacer"></span>
-<button class="btn ghost" data-bulk="collapse-all">Collapse all</button>
-<button class="btn ghost" data-bulk="expand-all">Expand all</button>`;
-  const cb = bar.querySelector('[data-bulk="select-all"]');
-  if (cb && nSel && !all) cb.indeterminate = true;
+  const btn = (bulk, content, { ghost = false, disabled = false } = {}) =>
+    h('button', { type: 'button', class: `btn${ghost ? ' ghost' : ''}`, dataset: { bulk }, disabled }, content);
+
+  const actions = nSel
+    ? [
+        btn('read', label('check', 'Mark read')),
+        btn('done', label('done', 'Done')),
+        btn('mute', label('mute', 'Unsubscribe')),
+        btn('clear', 'Clear selection', { ghost: true }),
+      ]
+    : [btn('all-read', label('check', `Mark all ${unreadVisible} read`), { disabled: !unreadVisible })];
+
+  bar.replaceChildren(
+    h(
+      'label',
+      { class: 'selall' },
+      h('input', {
+        type: 'checkbox',
+        dataset: { bulk: 'select-all' },
+        checked: all,
+        indeterminate: nSel > 0 && !all,
+      }),
+      nSel ? ` ${nSel} selected` : ' Select all',
+    ),
+    ...actions,
+    h('span', { class: 'spacer' }),
+    btn('collapse-all', 'Collapse all', { ghost: true }),
+    btn('expand-all', 'Expand all', { ghost: true }),
+  );
 }
 
 function renderCount() {
@@ -407,7 +495,14 @@ function focusAfterRemoving(ids) {
   const gone = new Set(ids);
   if (!S.focusId || !gone.has(S.focusId)) return S.focusId;
   const i = S.nav.indexOf(S.focusId);
-  return S.nav.slice(i + 1).find((id) => !gone.has(id)) ?? S.nav.slice(0, i).reverse().find((id) => !gone.has(id)) ?? null;
+  return (
+    S.nav.slice(i + 1).find((id) => !gone.has(id)) ??
+    S.nav
+      .slice(0, i)
+      .reverse()
+      .find((id) => !gone.has(id)) ??
+    null
+  );
 }
 
 // ---------------------------------------------------------------- actions
@@ -417,8 +512,8 @@ function targets() {
   return S.focusId ? [S.focusId] : [];
 }
 
-async function markRead(ids) {
-  const items = ids.map((id) => S.items.get(id)).filter((n) => n?.unread);
+/** Optimistically flip items to read, run `request`, revert on failure. */
+async function optimisticRead(items, request, failMsg) {
   if (!items.length) return;
   for (const n of items) {
     n.unread = false;
@@ -426,7 +521,7 @@ async function markRead(ids) {
   }
   render();
   pushBadge();
-  const failed = await runPool(items, (n) => S.gh.markRead(n.id));
+  const failed = await request(items);
   if (failed.length) {
     for (const n of failed) {
       n.unread = true;
@@ -434,8 +529,59 @@ async function markRead(ids) {
     }
     render();
     pushBadge();
-    toast(`Couldn't mark ${failed.length} notification(s) read`, 'error');
+    toast(failMsg(failed), 'error');
   }
+}
+
+/** Runs one call for the whole batch; resolves to all items on failure, none on success. */
+const batchCall = (fn) => async (items) => {
+  try {
+    await fn();
+    return [];
+  } catch (e) {
+    console.warn(e);
+    return items;
+  }
+};
+
+function markRead(ids) {
+  const items = ids.map((id) => S.items.get(id)).filter((n) => n?.unread);
+  return optimisticRead(
+    items,
+    (xs) => runPool(xs, (n) => S.gh.markRead(n.id)),
+    (f) => `Couldn't mark ${f.length} notification(s) read`,
+  );
+}
+
+/**
+ * Mark everything in a repo read. With no filters active this uses the single repo-level
+ * endpoint (bounded by the newest timestamp we've seen, so nothing newer gets swallowed).
+ */
+function markGroupRead(repo) {
+  const g = S.view.find((x) => x.repo === repo);
+  if (!g) return;
+  if (filtersActive() || S.truncated) return markRead(g.items.map((n) => n.id));
+  return optimisticRead(
+    g.items.filter((n) => n.unread),
+    batchCall(() => S.gh.markRepoRead(repo, g.newest)),
+    () => `Couldn't mark ${repo} read`,
+  );
+}
+
+function markAllRead() {
+  const ids = visibleIds();
+  if (filtersActive() || S.truncated) return markRead(ids);
+  const items = ids.map((id) => S.items.get(id)).filter((n) => n?.unread);
+  const newest =
+    items
+      .map((n) => n.updated_at)
+      .sort()
+      .at(-1) ?? ''; // ISO strings sort chronologically
+  return optimisticRead(
+    items,
+    batchCall(() => S.gh.markAllRead(newest)),
+    () => "Couldn't mark all read",
+  );
 }
 
 /** Optimistically remove rows, run `fn` per item, put failures back. */
@@ -461,69 +607,16 @@ async function removeWith(ids, fn, verb) {
 
 const markDone = (ids) => removeWith(ids, (n) => S.gh.markDone(n.id), 'mark done');
 
-function unsubscribe(ids) {
-  return removeWith(
+async function unsubscribe(ids) {
+  await removeWith(
     ids,
     async (n) => {
       await S.gh.unsubscribe(n.id);
       await S.gh.markDone(n.id);
     },
     'unsubscribe from',
-  ).then(() => toast(`Unsubscribed from ${ids.length} thread(s)`));
-}
-
-/**
- * Mark everything in a repo read. With no filters active this uses the single repo-level
- * endpoint (bounded by the newest timestamp we've seen, so nothing newer gets swallowed).
- */
-async function markGroupRead(repo) {
-  const g = S.view.find((x) => x.repo === repo);
-  if (!g) return;
-  if (filtersActive() || S.truncated) return markRead(g.items.map((n) => n.id));
-  const items = g.items.filter((n) => n.unread);
-  if (!items.length) return;
-  for (const n of items) {
-    n.unread = false;
-    S.localRead.set(n.id, n.updated_at);
-  }
-  render();
-  pushBadge();
-  try {
-    await S.gh.markRepoRead(repo, g.newest);
-  } catch (e) {
-    for (const n of items) {
-      n.unread = true;
-      S.localRead.delete(n.id);
-    }
-    render();
-    pushBadge();
-    toast(`Couldn't mark ${repo} read: ${e.message}`, 'error');
-  }
-}
-
-async function markAllRead() {
-  const ids = visibleIds();
-  if (filtersActive() || S.truncated) return markRead(ids);
-  const items = ids.map((id) => S.items.get(id)).filter((n) => n?.unread);
-  if (!items.length) return;
-  const newest = items.reduce((m, n) => (n.updated_at > m ? n.updated_at : m), '');
-  for (const n of items) {
-    n.unread = false;
-    S.localRead.set(n.id, n.updated_at);
-  }
-  render();
-  pushBadge();
-  try {
-    await S.gh.markAllRead(newest);
-  } catch (e) {
-    for (const n of items) {
-      n.unread = true;
-      S.localRead.delete(n.id);
-    }
-    render();
-    pushBadge();
-    toast(`Couldn't mark all read: ${e.message}`, 'error');
-  }
+  );
+  toast(`Unsubscribed from ${ids.length} thread(s)`);
 }
 
 async function openItem(id, background) {
@@ -543,7 +636,10 @@ function toggleSelect(id, range) {
     const a = S.nav.indexOf(S.lastSelectId);
     const b = S.nav.indexOf(id);
     const on = !S.selected.has(id);
-    for (const x of S.nav.slice(Math.min(a, b), Math.max(a, b) + 1)) on ? S.selected.add(x) : S.selected.delete(x);
+    for (const x of S.nav.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+      if (on) S.selected.add(x);
+      else S.selected.delete(x);
+    }
   } else if (S.selected.has(id)) S.selected.delete(id);
   else S.selected.add(id);
   S.lastSelectId = id;
@@ -554,7 +650,10 @@ function selectGroup(repo) {
   const g = S.view.find((x) => x.repo === repo);
   if (!g) return;
   const all = g.items.every((n) => S.selected.has(n.id));
-  for (const n of g.items) all ? S.selected.delete(n.id) : S.selected.add(n.id);
+  for (const n of g.items) {
+    if (all) S.selected.delete(n.id);
+    else S.selected.add(n.id);
+  }
   render();
 }
 
@@ -563,6 +662,11 @@ function selectAllToggle() {
   const all = ids.length && ids.every((id) => S.selected.has(id));
   S.selected.clear();
   if (!all) for (const id of ids) S.selected.add(id);
+  render();
+}
+
+function clearSelection() {
+  S.selected.clear();
   render();
 }
 
@@ -580,24 +684,36 @@ function toggleCollapse(repo) {
   render();
 }
 
+function toggleExpand(repo) {
+  if (S.expanded.has(repo)) S.expanded.delete(repo);
+  else S.expanded.add(repo);
+  render();
+}
+
+function markGroupDone(repo) {
+  const g = S.view.find((x) => x.repo === repo);
+  if (g) markDone(g.items.map((n) => n.id));
+}
+
 // ---------------------------------------------------------------- events
 
 list.addEventListener('click', (e) => {
   const t = e.target.closest('[data-act]');
   const row = e.target.closest('.row');
-  const group = e.target.closest('.group');
   const id = row?.dataset.id;
-  const repo = group?.dataset.repo;
+  const repo = e.target.closest('.group')?.dataset.repo;
   if (!t) {
     if (row && !e.target.closest('a')) setFocus(id, false);
     return;
   }
   switch (t.dataset.act) {
     case 'open':
-      if (!e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) {
+        onOpened(id); // browser handles modifier-click itself
+      } else {
         e.preventDefault();
         openItem(id, S.settings.openInBackground);
-      } else onOpened(id); // browser handles modifier-click itself
+      }
       break;
     case 'select':
       e.preventDefault();
@@ -620,17 +736,14 @@ list.addEventListener('click', (e) => {
       toggleCollapse(repo);
       break;
     case 'expand':
-      S.expanded.has(repo) ? S.expanded.delete(repo) : S.expanded.add(repo);
-      render();
+      toggleExpand(repo);
       break;
     case 'group-read':
       markGroupRead(repo);
       break;
-    case 'group-done': {
-      const g = S.view.find((x) => x.repo === repo);
-      if (g) markDone(g.items.map((n) => n.id));
+    case 'group-done':
+      markGroupDone(repo);
       break;
-    }
   }
 });
 
@@ -650,10 +763,7 @@ $('#bulkbar').addEventListener('click', (e) => {
       selectAllToggle();
       break;
     case 'read':
-      markRead([...S.selected]).then(() => {
-        S.selected.clear();
-        render();
-      });
+      markRead([...S.selected]).then(clearSelection);
       break;
     case 'done':
       markDone([...S.selected]);
@@ -662,8 +772,7 @@ $('#bulkbar').addEventListener('click', (e) => {
       unsubscribe([...S.selected]);
       break;
     case 'clear':
-      S.selected.clear();
-      render();
+      clearSelection();
       break;
     case 'all-read':
       markAllRead();
@@ -690,7 +799,8 @@ $('#chips').addEventListener('click', (e) => {
     $('#filter').value = '';
   } else {
     const set = chip === 'reason' ? S.reasons : S.types;
-    set.has(value) ? set.delete(value) : set.add(value);
+    if (set.has(value)) set.delete(value);
+    else set.add(value);
   }
   render();
 });
@@ -700,19 +810,21 @@ $('#filter').addEventListener('input', (e) => {
   render();
 });
 
-$('#showRead').addEventListener('change', async (e) => {
-  await setSettings({ showRead: e.target.checked });
-});
-
+$('#showRead').addEventListener('change', (e) => setSettings({ showRead: e.target.checked }));
 $('#refresh').addEventListener('click', () => load({ full: true }));
 $('#helpBtn').addEventListener('click', () => $('#help').showModal());
 
 document.addEventListener('click', (e) => {
-  if (e.target.closest('#optionsLink, [data-open-options]')) {
+  if (e.target.closest('[data-open-options]')) {
     e.preventDefault();
     browser.runtime.openOptionsPage();
   }
 });
+
+const focusedGroup = (fn) => () => {
+  const g = groupOf(S.focusId);
+  if (g) fn(g.repo);
+};
 
 const KEYS = {
   j: () => moveFocus(1),
@@ -726,33 +838,21 @@ const KEYS = {
   x: () => S.focusId && toggleSelect(S.focusId, false),
   '*': selectAllToggle,
   r: () => {
-    const ids = targets();
-    const advance = !S.selected.size;
-    markRead(ids).then(() => {
-      if (!advance) {
-        S.selected.clear();
-        render();
-      }
-    });
-    if (advance) moveFocus(1);
+    if (S.selected.size) {
+      markRead(targets()).then(clearSelection);
+    } else {
+      markRead(targets());
+      moveFocus(1);
+    }
   },
-  R: () => {
-    const g = groupOf(S.focusId);
-    if (g) markGroupRead(g.repo);
-  },
+  R: focusedGroup(markGroupRead),
   e: () => markDone(targets()),
-  E: () => {
-    const g = groupOf(S.focusId);
-    if (g) markDone(g.items.map((n) => n.id));
-  },
+  E: focusedGroup(markGroupDone),
   m: () => {
     const ids = targets();
     if (ids.length) unsubscribe(ids);
   },
-  z: () => {
-    const g = groupOf(S.focusId);
-    if (g) toggleCollapse(g.repo);
-  },
+  z: focusedGroup(toggleCollapse),
   Z: () => {
     S.collapsed.clear();
     render();
@@ -760,16 +860,11 @@ const KEYS = {
   '/': () => $('#filter').focus(),
   '.': () => load({ full: true }),
   '?': () => $('#help').showModal(),
-  Escape: () => {
-    if (S.selected.size) {
-      S.selected.clear();
-      render();
-    }
-  },
+  Escape: () => S.selected.size && clearSelection(),
 };
 
 document.addEventListener('keydown', (e) => {
-  if (e.target.matches('input[type=search], input[type=text], textarea')) {
+  if (e.target instanceof Element && e.target.matches('input[type=search], input[type=text], textarea')) {
     if (e.key === 'Escape' || e.key === 'Enter') e.target.blur();
     return;
   }
@@ -823,9 +918,13 @@ function setStatus(text) {
   $('#status').textContent = text;
 }
 
-function showNotice(html) {
+function optionsLink(text) {
+  return h('button', { type: 'button', class: 'link-btn', dataset: { openOptions: '' } }, text);
+}
+
+function showNotice(...parts) {
   const el = $('#notice');
-  el.innerHTML = html;
+  el.replaceChildren(...parts);
   el.hidden = false;
 }
 
@@ -834,9 +933,7 @@ function hideNotice() {
 }
 
 function toast(msg, kind = 'info') {
-  const el = document.createElement('div');
-  el.className = `toast ${kind}`;
-  el.textContent = msg;
+  const el = h('div', { class: `toast ${kind}` }, msg);
   $('#toasts').append(el);
   setTimeout(() => el.remove(), kind === 'error' ? 8000 : 3000);
 }
