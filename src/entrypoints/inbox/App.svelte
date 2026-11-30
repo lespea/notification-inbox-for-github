@@ -1,0 +1,178 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { browser } from 'wxt/browser';
+  import Check from '~icons/octicon/check-16';
+  import Sync from '~icons/octicon/sync-16';
+  import BulkBar from '../../components/BulkBar.svelte';
+  import Chips from '../../components/Chips.svelte';
+  import HelpDialog from '../../components/HelpDialog.svelte';
+  import RepoGroup from '../../components/RepoGroup.svelte';
+  import { inbox } from '../../lib/inbox.svelte';
+  import { getSettings, type Settings, setSettings } from '../../lib/settings';
+
+  let help: HelpDialog;
+  let filterEl: HTMLInputElement;
+
+  const openSettings = () => browser.runtime.openOptionsPage();
+  const focusedGroup = (fn: (repo: string) => unknown) => () => {
+    const g = inbox.groupOf(inbox.focusId);
+    if (g) fn(g.repo);
+  };
+
+  const KEYS: Record<string, () => unknown> = {
+    j: () => inbox.moveFocus(1),
+    k: () => inbox.moveFocus(-1),
+    ArrowDown: () => inbox.moveFocus(1),
+    ArrowUp: () => inbox.moveFocus(-1),
+    J: () => inbox.moveGroup(1),
+    K: () => inbox.moveGroup(-1),
+    Enter: () => inbox.focusId && inbox.open(inbox.focusId, false),
+    o: () => inbox.focusId && inbox.open(inbox.focusId, true),
+    x: () => inbox.focusId && inbox.toggleSelect(inbox.focusId),
+    '*': () => inbox.selectAllToggle(),
+    r: () => {
+      if (inbox.selected.size) {
+        inbox.markRead(inbox.targets()).then(() => inbox.selected.clear());
+      } else {
+        inbox.markRead(inbox.targets());
+        inbox.moveFocus(1);
+      }
+    },
+    R: focusedGroup((r) => inbox.markGroupRead(r)),
+    e: () => inbox.markDone(inbox.targets()),
+    E: focusedGroup((r) => inbox.markGroupDone(r)),
+    m: () => inbox.unsubscribe(inbox.targets()),
+    z: focusedGroup((r) => inbox.toggleCollapse(r)),
+    Z: () => inbox.collapsed.clear(),
+    '/': () => filterEl.focus(),
+    '.': () => inbox.load(true),
+    '?': () => help.open(),
+    Escape: () => inbox.selected.clear(),
+  };
+
+  function onKeydown(e: KeyboardEvent) {
+    const t = e.target;
+    if (t instanceof HTMLElement && t.matches('input[type=search], input[type=text], textarea')) {
+      if (e.key === 'Escape' || e.key === 'Enter') t.blur();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || help.isOpen()) return;
+    const fn = KEYS[e.key];
+    if (fn) {
+      e.preventDefault();
+      fn();
+    }
+  }
+
+  function onVisibility() {
+    if (document.visibilityState === 'visible' && Date.now() - inbox.lastFetch > 30_000) inbox.load(false);
+  }
+
+  $effect(() => {
+    document.title = inbox.unreadCount ? `(${inbox.unreadCount}) Notifications` : 'Notifications';
+  });
+
+  onMount(() => {
+    inbox.init();
+
+    const onStorage = async (changes: Record<string, unknown>, area: string) => {
+      if (area !== 'local') return;
+      if (Object.keys(changes).some((k) => k in inbox.settings)) inbox.applySettings(await getSettings());
+    };
+    browser.storage.onChanged.addListener(onStorage);
+
+    // Toolbar button: focus this tab instead of opening another.
+    const onMessage = (msg: unknown) => {
+      if ((msg as { type?: string })?.type !== 'focus-inbox') return;
+      return (async () => {
+        const tab = await browser.tabs.getCurrent();
+        if (tab?.id != null) await browser.tabs.update(tab.id, { active: true });
+        if (tab?.windowId != null) await browser.windows.update(tab.windowId, { focused: true });
+        inbox.load(false);
+        return true;
+      })();
+    };
+    browser.runtime.onMessage.addListener(onMessage);
+
+    return () => {
+      browser.storage.onChanged.removeListener(onStorage);
+      browser.runtime.onMessage.removeListener(onMessage);
+    };
+  });
+
+  const setShowRead = (showRead: Settings['showRead']) => setSettings({ showRead });
+</script>
+
+<svelte:window onkeydown={onKeydown} />
+<svelte:document onvisibilitychange={onVisibility} />
+
+<header class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-subtle px-5 py-2.5 max-md:px-3">
+  <div class="flex items-center gap-2">
+    <img src="/icon.svg" alt="" width="22" height="22" />
+    <h1 class="text-base font-semibold">Notifications</h1>
+    {#if inbox.all.length}<span class="pill">{inbox.unreadCount}</span>{/if}
+  </div>
+  <input
+    bind:this={filterEl}
+    bind:value={inbox.filterText}
+    type="search"
+    class="field max-w-[520px] min-w-[200px] flex-1"
+    placeholder="Filter title / repo / #number   ( / )"
+    autocomplete="off"
+  />
+  <label class="flex cursor-pointer items-center gap-1 text-muted select-none">
+    <input type="checkbox" checked={inbox.settings.showRead} onchange={(e) => setShowRead(e.currentTarget.checked)} />
+    Show read
+  </label>
+  <button type="button" class="icon-btn border-line bg-canvas" title="Refresh (.)" onclick={() => inbox.load(true)}>
+    <Sync class="size-4 {inbox.loading ? 'animate-spin' : ''}" />
+  </button>
+  <span class="text-xs text-muted">{inbox.status}</span>
+  <nav class="ml-auto flex items-center gap-3.5 text-[13px]">
+    <button type="button" class="link-btn" title="Keyboard shortcuts (?)" onclick={() => help.open()}>Keys</button>
+    <a href="https://github.com/notifications?native=1" title="GitHub's own page (no redirect for this tab)">GitHub view</a>
+    <button type="button" class="link-btn" onclick={openSettings}>Settings</button>
+  </nav>
+</header>
+
+<Chips />
+<BulkBar />
+
+{#if inbox.notice}
+  <div class="mx-5 mt-3 rounded-md border border-line bg-subtle px-3.5 py-2.5">
+    {inbox.notice.text}{#if inbox.notice.settingsLink}<button type="button" class="link-btn" onclick={openSettings}
+        >{inbox.notice.settingsLink}</button
+      >{/if}{inbox.notice.after ?? ''}
+  </div>
+{/if}
+
+<main class="max-w-7xl px-5 pt-3 pb-20 max-md:px-3">
+  {#each inbox.groups as g (g.repo)}
+    <RepoGroup {g} />
+  {:else}
+    {#if inbox.hasToken}
+      <div class="py-16 text-center text-base text-muted">
+        {#if inbox.loading && !inbox.all.length}
+          Loading…
+        {:else if inbox.all.length && inbox.filtersActive}
+          Nothing matches the current filters.
+        {:else if inbox.lastFetch}
+          <Check class="mx-auto mb-3 size-10 text-open" />All caught up.
+        {/if}
+      </div>
+    {/if}
+  {/each}
+</main>
+
+<div class="fixed right-5 bottom-5 z-20 flex flex-col gap-2" aria-live="polite">
+  {#each inbox.toasts as t (t.id)}
+    <div
+      class="max-w-[420px] rounded-md border border-line px-3.5 py-2.5 shadow-lg
+        {t.kind === 'error' ? 'bg-danger-bg text-danger-fg' : 'bg-subtle'}"
+    >
+      {t.msg}
+    </div>
+  {/each}
+</div>
+
+<HelpDialog bind:this={help} />

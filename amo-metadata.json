@@ -13,6 +13,9 @@
   "version": {
     "license": "MIT",
     "compatibility": ["firefox"],
-    "approval_notes": "Plain, unminified, unbundled JavaScript; no build step and no remote code. The add-on talks only to api.github.com (REST + GraphQL) using a personal access token the user pastes into the options page, which is stored in storage.local. The github.com content script only redirects github.com/notifications to the extension's own inbox page (via runtime message -> tabs.update); it does not read or modify page content. To test: create a classic token at https://github.com/settings/tokens/new?scopes=notifications with any GitHub account, paste it in the options page, then click the toolbar button."
+    "approval_notes": "Built with WXT + Vite + Svelte 5 + TypeScript + Tailwind. Output is bundled but NOT minified. The source zip contains everything needed to reproduce it; see \"Building from source\" in README.md. In short (Linux/macOS): install mise (https://mise.jdx.dev), then in the source directory run `mise install` (pinned Node 24.22.3, pnpm 12.23.0, just, jq from mise.lock), `mise exec -- pnpm install --frozen-lockfile`, `mise exec -- pnpm exec wxt build -b firefox`. The result is in .output/firefox-mv3. No remote code. The add-on talks only to api.github.com (REST + GraphQL) using a personal access token the user pastes into the options page (stored in storage.local). The github.com content script only redirects github.com/notifications to the extension inbox page (runtime message -> tabs.update); it does not read or modify page content. The one UNSAFE_VAR_ASSIGNMENT warning is inside the Svelte runtime (chunks/svelte-*.js), which clones compiler-generated static template strings; the app never uses {@html} and no API data reaches innerHTML. To test: create a classic token at https://github.com/settings/tokens/new?scopes=notifications with any GitHub account, paste it in the options page, then click the toolbar button."
+  },
+  "homepage": {
+    "en-US": "https://github.com/lespea/notification-inbox-for-github"
   }
 }

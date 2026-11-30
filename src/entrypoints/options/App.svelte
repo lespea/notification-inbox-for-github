@@ -1,0 +1,165 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { browser } from 'wxt/browser';
+  import { GitHub } from '../../lib/api';
+  import { DEFAULTS, getSettings, inboxUrl, type Settings, setSettings } from '../../lib/settings';
+
+  const ORIGINS = ['https://api.github.com/*', 'https://github.com/*'];
+  const TOKEN_URL =
+    'https://github.com/settings/tokens/new?scopes=notifications,repo&description=Notification%20Inbox%20(Firefox)';
+
+  let s = $state<Settings>({ ...DEFAULTS });
+  let tokenInput = $state('');
+  let tokenStatus = $state<{ text: string; ok?: boolean }>({ text: '' });
+  let savedMsg = $state('');
+  let hasPerms = $state(true);
+
+  async function checkPerms() {
+    hasPerms = await browser.permissions.contains({ origins: ORIGINS });
+  }
+
+  async function grant() {
+    await browser.permissions.request({ origins: ORIGINS });
+    checkPerms();
+  }
+
+  async function testToken(token: string) {
+    if (!token) {
+      tokenStatus = { text: 'No token set.', ok: false };
+      return;
+    }
+    tokenStatus = { text: 'Testing…' };
+    try {
+      const { login, scopes } = await new GitHub(token).user();
+      if (!scopes.length && token.startsWith('github_pat_')) {
+        tokenStatus = {
+          text: `Authenticated as ${login}, but this is a fine-grained token; the notifications API needs a classic one.`,
+          ok: false,
+        };
+        return;
+      }
+      const ok = scopes.includes('notifications') || scopes.includes('repo');
+      tokenStatus = {
+        text: `✓ Authenticated as ${login} (scopes: ${scopes.join(', ') || 'none'})${ok ? '' : ': missing the "notifications" scope!'}`,
+        ok,
+      };
+    } catch (e) {
+      tokenStatus = { text: `✗ ${(e as Error).message}`, ok: false };
+    }
+  }
+
+  async function saveToken() {
+    const token = tokenInput.trim();
+    await setSettings({ token });
+    testToken(token);
+  }
+
+  let savedTimer: ReturnType<typeof setTimeout>;
+  async function save(patch: Partial<Settings>) {
+    await setSettings(patch);
+    savedMsg = 'Saved.';
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => (savedMsg = ''), 1500);
+  }
+
+  function saveNumber(key: 'repoCap' | 'pollMinutes', el: HTMLInputElement) {
+    const v = Math.round(Number(el.value));
+    if (Number.isFinite(v) && v >= Number(el.min) && v <= Number(el.max)) save({ [key]: v });
+  }
+
+  onMount(async () => {
+    s = await getSettings();
+    tokenInput = s.token;
+    checkPerms();
+    if (s.token) testToken(s.token);
+  });
+</script>
+
+<main class="mx-auto max-w-3xl px-5 pt-6 pb-16">
+  <h1 class="mb-5 text-2xl font-semibold">Notification Inbox settings</h1>
+
+  {#if !hasPerms}
+    <section class="mb-4 rounded-lg bg-danger-bg p-4 text-danger-fg">
+      <p class="mb-3">
+        Firefox hasn't granted access to <code>github.com</code> / <code>api.github.com</code> yet. The extension can't do
+        anything without it.
+      </p>
+      <button type="button" class="btn" onclick={grant}>Grant access</button>
+    </section>
+  {/if}
+
+  <section class="mb-4 rounded-lg border border-line p-4">
+    <h2 class="mb-2 text-base font-semibold">GitHub token</h2>
+    <p class="mb-3">
+      The notifications API needs a <strong>classic</strong> personal access token (fine-grained tokens can't read
+      notifications). Give it the <code>notifications</code> scope, plus <code>repo</code> if you want open/merged/closed
+      state for private repos.
+      <a href={TOKEN_URL} target="_blank" rel="noopener">Create one →</a>
+    </p>
+    <div class="flex gap-2">
+      <input
+        bind:value={tokenInput}
+        type="password"
+        class="field flex-1 font-mono text-[13px]"
+        placeholder="ghp_…"
+        autocomplete="off"
+        spellcheck="false"
+        onkeydown={(e) => e.key === 'Enter' && saveToken()}
+      />
+      <button type="button" class="btn" onclick={saveToken}>Save &amp; test</button>
+    </div>
+    <p
+      class="mt-2 min-h-5 text-[13px] {tokenStatus.ok === true ? 'text-open' : tokenStatus.ok === false ? 'text-closed' : ''}"
+    >
+      {tokenStatus.text}
+    </p>
+    <p class="text-xs text-muted">Stored only in this browser profile's extension storage and sent only to api.github.com.</p>
+  </section>
+
+  <section class="mb-4 space-y-2 rounded-lg border border-line p-4">
+    <h2 class="mb-2 text-base font-semibold">Behaviour</h2>
+    <label class="block">
+      <input type="checkbox" bind:checked={s.takeover} onchange={() => save({ takeover: s.takeover })} />
+      Replace <code>github.com/notifications</code> with this inbox (bell icon, <kbd>g</kbd> <kbd>n</kbd>, direct links)
+    </label>
+    <label class="block">
+      <input type="checkbox" bind:checked={s.markReadOnOpen} onchange={() => save({ markReadOnOpen: s.markReadOnOpen })} />
+      Mark a notification read when I open it
+    </label>
+    <label class="block">
+      <input
+        type="checkbox"
+        bind:checked={s.openInBackground}
+        onchange={() => save({ openInBackground: s.openInBackground })}
+      />
+      Clicking a notification opens it in a background tab
+    </label>
+    <label class="block">
+      Show up to
+      <input
+        type="number"
+        class="field w-16 px-1.5 py-0.5"
+        min="1"
+        max="500"
+        value={s.repoCap}
+        onchange={(e) => saveNumber('repoCap', e.currentTarget)}
+      />
+      notifications per repo before "show more"
+    </label>
+    <label class="block">
+      Check for new notifications every
+      <input
+        type="number"
+        class="field w-16 px-1.5 py-0.5"
+        min="1"
+        max="60"
+        value={s.pollMinutes}
+        onchange={(e) => saveNumber('pollMinutes', e.currentTarget)}
+      />
+      minute(s)
+    </label>
+    <p class="min-h-5 text-[13px] text-open">{savedMsg}</p>
+  </section>
+
+  <button type="button" class="link-btn" onclick={() => browser.tabs.create({ url: inboxUrl() })}>Open the inbox →</button>
+</main>

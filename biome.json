@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!**/node_modules", "!**/dist", "!**/package-lock.json"]
+    "includes": ["**", "!**/node_modules", "!**/.output", "!**/.wxt", "!**/dist", "!**/pnpm-lock.yaml"]
   },
   "formatter": {
     "enabled": true,
@@ -26,30 +26,60 @@
         "noUnusedFunctionParameters": "warn"
       },
       "suspicious": {
-        "noConsole": { "level": "off" }
+        "noConsole": {
+          "level": "off"
+        }
       },
       "style": {
         "useConst": "error",
         "noParameterAssign": "error",
-        "useTemplate": "warn"
+        "useTemplate": "warn",
+        "useImportType": "error"
       }
     }
   },
   "javascript": {
-    "globals": ["browser"],
     "formatter": {
       "quoteStyle": "single"
     }
   },
-  "html": {
-    "formatter": { "enabled": true }
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    },
+    "formatter": {
+      "quoteStyle": "single"
+    }
   },
+  "overrides": [
+    {
+      "includes": ["**/*.svelte"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUnusedVariables": "off",
+            "noUnusedImports": "off",
+            "noUndeclaredVariables": "off"
+          },
+          "style": {
+            "useConst": "off",
+            "useImportType": "off"
+          }
+        }
+      }
+    }
+  ],
   "assist": {
     "enabled": true,
     "actions": {
       "source": {
         "organizeImports": "on"
       }
+    }
+  },
+  "html": {
+    "formatter": {
+      "indentScriptAndStyle": true
     }
   }
 }

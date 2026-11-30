@@ -1,0 +1,86 @@
+<script lang="ts">
+  import BellSlash from '~icons/octicon/bell-slash-16';
+  import Check from '~icons/octicon/check-16';
+  import Read from '~icons/octicon/read-16';
+  import { DIRECT_REASONS, reasonLabel, relTime } from '../lib/format';
+  import { inbox } from '../lib/inbox.svelte';
+  import type { Thread } from '../lib/types';
+  import { subjectNumber } from '../lib/urls';
+  import TypeIcon from './TypeIcon.svelte';
+
+  let { n }: { n: Thread } = $props();
+
+  const info = $derived(inbox.infoFor(n));
+  const num = $derived(subjectNumber(n));
+  const selected = $derived(inbox.selected.has(n.id));
+  const focused = $derived(inbox.focusId === n.id);
+
+  function onTitleClick(e: MouseEvent) {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      inbox.opened(n.id); // the browser opens it itself
+      return;
+    }
+    e.preventDefault();
+    inbox.open(n.id, inbox.settings.openInBackground);
+  }
+
+  function onTitleAux(e: MouseEvent) {
+    if (e.button === 1) inbox.opened(n.id);
+  }
+</script>
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<li
+  data-row={n.id}
+  data-unread={n.unread || undefined}
+  data-selected={selected || undefined}
+  data-focused={focused || undefined}
+  class="group/row relative flex items-center gap-2.5 border-t border-line py-1.5 pr-2.5 pl-3.5 first:border-t-0 hover:bg-hover
+    {selected ? 'bg-sel hover:bg-sel' : ''} {focused ? 'bg-hover shadow-[inset_3px_0_0_var(--gh-accent)]' : ''}"
+  onclick={(e) => {
+    if (!(e.target as Element).closest('a, button, input')) inbox.setFocus(n.id, false);
+  }}
+>
+  {#if n.unread}
+    <span class="absolute top-1/2 left-1 size-1.5 -translate-y-1/2 rounded-full bg-accent" aria-label="unread"></span>
+  {/if}
+  <input
+    type="checkbox"
+    checked={selected}
+    aria-label="Select"
+    onclick={(e) => {
+      e.preventDefault();
+      inbox.toggleSelect(n.id, e.shiftKey);
+    }}
+  />
+  <span class={n.unread ? '' : 'opacity-60'}><TypeIcon type={n.subject.type} state={info.state} /></span>
+  <div class="min-w-0 flex-1">
+    <a
+      class="block truncate {n.unread ? 'font-semibold text-fg' : 'text-muted'} hover:text-accent"
+      href={inbox.rowUrl(n)}
+      target="_blank"
+      rel="noopener"
+      onclick={onTitleClick}
+      onauxclick={onTitleAux}>{n.subject.title}</a
+    >
+    <div class="flex gap-2.5 text-xs text-muted">
+      {#if num}<span>#{num}</span>{/if}
+      <span class={DIRECT_REASONS.has(n.reason) ? 'font-semibold text-accent' : ''}>{reasonLabel(n.reason)}</span>
+      {#if info.author}<span>{info.author}</span>{/if}
+    </div>
+  </div>
+  <time class="min-w-11 text-right text-xs text-muted" datetime={n.updated_at} title={new Date(n.updated_at).toLocaleString()}>
+    {relTime(n.updated_at, inbox.now)}
+  </time>
+  <div class="flex gap-0.5 opacity-0 group-hover/row:opacity-100 max-md:opacity-100 {focused ? 'opacity-100' : ''}">
+    <button type="button" class="icon-btn" title="Mark read (r)" disabled={!n.unread} onclick={() => inbox.markRead([n.id])}>
+      <Read class="size-4" />
+    </button>
+    <button type="button" class="icon-btn" title="Done (e)" onclick={() => inbox.markDone([n.id])}>
+      <Check class="size-4" />
+    </button>
+    <button type="button" class="icon-btn" title="Unsubscribe (m)" onclick={() => inbox.unsubscribe([n.id])}>
+      <BellSlash class="size-4" />
+    </button>
+  </div>
+</li>

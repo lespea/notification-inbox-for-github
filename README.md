@@ -1,6 +1,6 @@
 # Notification Inbox for GitHub (Firefox)
 
-A replacement for `github.com/notifications` built on the REST API:
+A replacement for `github.com/notifications` built on the GitHub API:
 
 - **Every** unread notification, grouped by repo (groups ordered by latest activity). Up to N per
   repo (default 25) with a "show N more" link, and no global 25-item cap.
@@ -26,22 +26,54 @@ A replacement for `github.com/notifications` built on the REST API:
    Fine-grained tokens can't use the notifications API.
 2. Paste it in the extension's settings page (it opens automatically on first install).
 
-## Development
+## Stack
 
-Uses [pnpm](https://pnpm.io) and [just](https://just.systems).
+[WXT](https://wxt.dev) (Vite) · Svelte 5 · TypeScript · Tailwind 4 ·
+[Octicons](https://primer.style/octicons) via unplugin-icons · Biome · svelte-check.
+
+```
+src/
+  entrypoints/      background.ts, content.ts (github.com redirect), inbox/, options/
+  components/       RepoGroup, Row, BulkBar, Chips, TypeIcon, HelpDialog
+  lib/              api.ts (REST/GraphQL client), enrich.ts, inbox.svelte.ts (state + actions), …
+public/icon.svg
+scripts/lint-addon.sh   Mozilla add-on lint with a one-entry allowlist (see the script)
+tests/smoke.mjs         headless test of the built inbox against live data
+```
+
+## Building from source
+
+The toolchain is pinned with [mise](https://mise.jdx.dev) (`mise.toml` + `mise.lock`: Node,
+pnpm, just, jq) and dependencies with `pnpm-lock.yaml`. Builds are reproducible: the same
+sources give byte-identical output.
 
 ```sh
-just install   # pnpm install (web-ext, biome)
-just run       # temp Firefox profile, reloads when you edit files
-just lint      # biome check + web-ext lint --warnings-as-errors (what AMO runs)
+mise install                                   # pinned toolchain
+mise exec -- pnpm install --frozen-lockfile    # pinned dependencies
+mise exec -- pnpm exec wxt build -b firefox    # → .output/firefox-mv3
+```
+
+Or with just (every recipe runs through `mise exec`, so shell activation is optional):
+
+```sh
+just install   # mise install + pnpm install --frozen-lockfile
+just build     # → .output/firefox-mv3 (unminified)
+just dev       # temp Firefox profile with hot reload
+just lint      # build + svelte-check + biome + Mozilla add-on linter (strict)
 just fmt       # biome auto-format / safe fixes
+just smoke     # headless test against your real notifications (mutations intercepted, never sent)
+```
+
+`just dev` / `just run` need Firefox on your PATH. Otherwise create a git-ignored
+`web-ext.config.ts`:
+
+```ts
+import { defineWebExtConfig } from 'wxt';
+export default defineWebExtConfig({ binaries: { firefox: 'firefox-developer-edition' } });
 ```
 
 Or load it by hand: `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" → pick
-`extension/manifest.json`. It goes away when Firefox restarts.
-
-No build step: `extension/` is exactly what ships (plain ES modules, no bundler), so AMO doesn't
-need a separate source upload.
+`.output/firefox-mv3/manifest.json`.
 
 ## Publishing to addons.mozilla.org
 
@@ -53,14 +85,14 @@ One-time:
 Each release:
 
 ```sh
-just bump      # AMO needs a new version number for every upload
-just publish   # lint, then submit as a public (listed) add-on
+just bump      # patch version in package.json (AMO needs a new version per upload)
+just publish   # lint, zip extension + sources, submit as a public (listed) add-on
 ```
 
-Listing text, categories, license and reviewer notes are in `amo-metadata.json`; web-ext sends
-them with the first listed submission. After that, edit the listing in the AMO developer hub
-(add screenshots there too). Automated validation takes minutes. A human review can take
-longer, and the add-on goes live once it passes. Every install auto-updates from AMO.
+`just publish` uploads the source zip that AMO requires for bundled code, plus the listing text,
+categories, license and reviewer notes (including build steps) from `amo-metadata.json`. Edit
+the listing and add screenshots in the AMO developer hub afterwards. Automated validation takes
+minutes; a human review can take longer. Installs auto-update from AMO.
 
 `just sign-unlisted` gets you a signed `.xpi` in `dist/` for private use without a public
 listing.

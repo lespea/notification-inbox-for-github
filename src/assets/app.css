@@ -1,0 +1,108 @@
+@import 'tailwindcss';
+
+/* GitHub-like palette; follows the OS light/dark setting. */
+:root {
+  --gh-bg: #ffffff;
+  --gh-bg-sub: #f6f8fa;
+  --gh-bg-hover: #f3f6f9;
+  --gh-bg-sel: #ddf4ff;
+  --gh-fg: #1f2328;
+  --gh-fg-muted: #59636e;
+  --gh-border: #d1d9e0;
+  --gh-accent: #0969da;
+  --gh-open: #1a7f37;
+  --gh-merged: #8250df;
+  --gh-closed: #cf222e;
+  --gh-neutral: #59636e;
+  --gh-danger-bg: #ffebe9;
+  --gh-danger-fg: #82071e;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --gh-bg: #0d1117;
+    --gh-bg-sub: #151b23;
+    --gh-bg-hover: #1a2029;
+    --gh-bg-sel: #122d42;
+    --gh-fg: #e6edf3;
+    --gh-fg-muted: #9198a1;
+    --gh-border: #3d444d;
+    --gh-accent: #4493f8;
+    --gh-open: #3fb950;
+    --gh-merged: #a371f7;
+    --gh-closed: #f85149;
+    --gh-neutral: #9198a1;
+    --gh-danger-bg: #3c1618;
+    --gh-danger-fg: #ffa198;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--gh-bg);
+  --color-subtle: var(--gh-bg-sub);
+  --color-hover: var(--gh-bg-hover);
+  --color-sel: var(--gh-bg-sel);
+  --color-fg: var(--gh-fg);
+  --color-muted: var(--gh-fg-muted);
+  --color-line: var(--gh-border);
+  --color-accent: var(--gh-accent);
+  --color-open: var(--gh-open);
+  --color-merged: var(--gh-merged);
+  --color-closed: var(--gh-closed);
+  --color-neutral: var(--gh-neutral);
+  --color-danger-bg: var(--gh-danger-bg);
+  --color-danger-fg: var(--gh-danger-fg);
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  body {
+    @apply bg-canvas text-fg font-sans text-sm;
+  }
+  a {
+    @apply text-accent hover:underline;
+  }
+  input[type='checkbox'] {
+    @apply accent-accent;
+  }
+  kbd {
+    @apply inline-block rounded border border-b-2 border-line bg-subtle px-1.5 font-mono text-xs;
+  }
+  code {
+    @apply rounded bg-subtle px-1 text-xs;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-line bg-canvas px-2.5 py-1 text-[13px] text-fg;
+    @apply hover:enabled:bg-hover disabled:cursor-default disabled:opacity-50;
+  }
+  .btn-sm {
+    @apply px-2 py-0.5 text-xs;
+  }
+  .btn-ghost {
+    @apply border-transparent bg-transparent text-muted;
+  }
+  .icon-btn {
+    @apply inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-transparent text-muted;
+    @apply hover:enabled:border-line hover:enabled:bg-hover hover:enabled:text-fg disabled:cursor-default disabled:opacity-35;
+  }
+  .link-btn {
+    @apply cursor-pointer text-accent hover:underline;
+  }
+  .chip {
+    @apply cursor-pointer rounded-full border border-line bg-canvas px-2.5 py-px text-xs text-fg hover:bg-hover;
+  }
+  .chip-on {
+    @apply border-accent bg-accent text-white hover:bg-accent;
+  }
+  .pill {
+    @apply inline-block min-w-5 rounded-full bg-line px-1.5 text-center text-xs leading-5 font-semibold text-fg;
+  }
+  .field {
+    @apply rounded-md border border-line bg-canvas px-2.5 py-1.5 text-fg focus:outline-2 focus:outline-accent;
+  }
+}

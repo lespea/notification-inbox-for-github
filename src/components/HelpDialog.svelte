@@ -1,0 +1,49 @@
+<script lang="ts">
+  let dialog: HTMLDialogElement;
+
+  export function open() {
+    dialog.showModal();
+  }
+
+  export function isOpen() {
+    return dialog.open;
+  }
+
+  const KEYS: [string[], string][] = [
+    [['j', 'k'], 'Next / previous notification'],
+    [['J', 'K'], 'Next / previous repo'],
+    [['Enter'], 'Open (new tab)'],
+    [['o'], 'Open in background tab'],
+    [['x'], 'Select / deselect'],
+    [['*'], 'Select all visible / none'],
+    [['r'], 'Mark read (selection or focused)'],
+    [['R'], 'Mark whole repo read'],
+    [['e'], 'Done (selection or focused)'],
+    [['E'], 'Done for whole repo'],
+    [['m'], 'Unsubscribe + done'],
+    [['z', 'Z'], 'Collapse repo / expand all'],
+    [['/'], 'Filter'],
+    [['.'], 'Refresh'],
+    [['Esc'], 'Clear selection / leave filter'],
+  ];
+</script>
+
+<dialog
+  bind:this={dialog}
+  class="m-auto rounded-lg border border-line bg-canvas px-6 py-4 text-fg backdrop:bg-black/40"
+>
+  <h2 class="mb-3 text-base font-semibold">Keyboard shortcuts</h2>
+  <table>
+    <tbody>
+      {#each KEYS as [keys, desc] (desc)}
+        <tr>
+          <td class="py-0.5 pr-4">
+            {#each keys as k, i (k)}{#if i}&nbsp;/&nbsp;{/if}<kbd>{k}</kbd>{/each}
+          </td>
+          <td>{desc}</td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+  <form method="dialog" class="mt-4"><button type="submit" class="btn">Close</button></form>
+</dialog>

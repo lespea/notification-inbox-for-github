@@ -1,41 +1,65 @@
-set shell := ["bash", "-cu"]
+# Every recipe runs through mise so the pinned node/pnpm from mise.lock are used,
+# whether or not mise is activated in your shell.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+pnpm := "mise exec -- pnpm"
+output := ".output/firefox-mv3"
 
 default:
     @just --list
 
-# Install dev tools (web-ext, biome)
+# Install the pinned toolchain (mise.lock) and dependencies (pnpm-lock.yaml)
 install:
-    pnpm install
+    mise install
+    {{ pnpm }} install --frozen-lockfile
 
-# Launch a throwaway Firefox profile with the extension loaded (auto-reloads on edit).
-# Pass extra web-ext args, e.g. `just run --firefox=firefox-developer-edition`
-run *args:
-    pnpm exec web-ext run --target firefox-desktop {{args}}
+# Dev mode: temp Firefox profile with hot reload. Set the binary in web-ext.config.ts if needed.
+dev:
+    {{ pnpm }} exec wxt -b firefox
 
-# All lints: biome (JS/CSS/HTML/JSON, formatting) + Mozilla's add-on linter (same checks AMO runs)
-lint:
-    pnpm exec biome check .
-    pnpm exec web-ext lint --warnings-as-errors
+# Production build into .output/firefox-mv3
+build:
+    {{ pnpm }} exec wxt build -b firefox
 
-# Auto-fix formatting and safe lint fixes
+# Type-check (TS + Svelte), lint and format-check sources, then lint the built extension like AMO does
+lint: build
+    {{ pnpm }} exec svelte-check --fail-on-warnings
+    {{ pnpm }} exec biome check .
+    mise exec -- scripts/lint-addon.sh {{ output }}
+
+# Auto-format and apply safe lint fixes
 fmt:
-    pnpm exec biome check --write .
+    {{ pnpm }} exec biome check --write .
 
-# Unsigned zip in dist/ (installable only on Dev Edition / Nightly with signing disabled)
-build: lint
-    pnpm exec web-ext build
+# Run the built extension in a temp Firefox profile (no hot reload)
+run *args: build
+    {{ pnpm }} exec web-ext run --source-dir {{ output }} {{ args }}
 
-# Bump the patch version in manifest.json (AMO needs a new version for every upload)
+# Extension zip + AMO source zip in .output/
+zip: lint
+    {{ pnpm }} exec wxt zip -b firefox
+
+# Bump the patch version (AMO needs a new version number for every upload)
 bump:
-    jq '.version |= (split(".") | .[2] = ((.[2] | tonumber) + 1 | tostring) | join("."))' extension/manifest.json > extension/manifest.json.tmp && mv extension/manifest.json.tmp extension/manifest.json
-    @jq -r '"version is now " + .version' extension/manifest.json
+    {{ pnpm }} version patch --no-git-tag-version
+    @jq -r '"version is now " + .version' package.json
 
-# Submit to addons.mozilla.org as a public (listed) add-on. Needs AMO_JWT_ISSUER / AMO_JWT_SECRET
-# from https://addons.mozilla.org/developers/addon/api/key/ . Listed versions are not downloaded
-# here; they appear on AMO once review passes.
-publish: lint
-    pnpm exec web-ext sign --channel listed --amo-metadata amo-metadata.json --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+# Submit to addons.mozilla.org as a public (listed) add-on, with the source zip AMO requires.
+# Needs AMO_JWT_ISSUER / AMO_JWT_SECRET from https://addons.mozilla.org/developers/addon/api/key/
+publish: zip
+    {{ pnpm }} exec web-ext sign --source-dir {{ output }} --artifacts-dir dist \
+        --channel listed --amo-metadata amo-metadata.json \
+        --upload-source-code "$(ls .output/*-sources.zip)" \
+        --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
 
 # Signed .xpi for private use without a public listing (lands in dist/)
-sign-unlisted: lint
-    pnpm exec web-ext sign --channel unlisted --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+sign-unlisted: zip
+    {{ pnpm }} exec web-ext sign --source-dir {{ output }} --artifacts-dir dist --channel unlisted \
+        --upload-source-code "$(ls .output/*-sources.zip)" \
+        --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+
+# Headless smoke test of the built inbox against your real notifications (mutations are intercepted,
+# never sent). Uses $GITHUB_TOKEN, or the gh CLI's token if that's unset.
+smoke *args: build
+    GITHUB_TOKEN="${GITHUB_TOKEN:-$(gh auth token)}" {{ pnpm }} exec node tests/smoke.mjs {{ args }}

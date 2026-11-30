@@ -1,0 +1,473 @@
+// All inbox state and actions. Components read from and call into the `inbox` singleton.
+import { tick } from 'svelte';
+import { SvelteSet } from 'svelte/reactivity';
+import { browser } from 'wxt/browser';
+import { GitHub, runPool } from './api';
+import { Enricher, infoKey } from './enrich';
+import { DEFAULTS, getSettings, type Settings } from './settings';
+import type { RepoGroup, SubjectInfo, Thread } from './types';
+import { latestCommentUrl, subjectHtmlUrl, subjectNumber } from './urls';
+
+export type Notice = { text: string; settingsLink?: string; after?: string };
+export type Toast = { id: number; msg: string; kind: 'info' | 'error' };
+
+const byNewest = (a: Thread, b: Thread) => b.updated_at.localeCompare(a.updated_at);
+
+class Inbox {
+  settings = $state<Settings>({ ...DEFAULTS });
+  items = $state<Record<string, Thread>>({});
+  info = $state<Record<string, SubjectInfo>>({});
+  selected = new SvelteSet<string>();
+  collapsed = new SvelteSet<string>();
+  expanded = new SvelteSet<string>();
+  reasons = new SvelteSet<string>();
+  types = new SvelteSet<string>();
+  filterText = $state('');
+  focusId = $state<string | null>(null);
+  truncated = $state(false);
+  loading = $state(false);
+  lastFetch = $state(0);
+  status = $state('');
+  notice = $state<Notice | null>(null);
+  toasts = $state<Toast[]>([]);
+  /** Ticks every minute so relative times re-render. */
+  now = $state(Date.now());
+
+  #gh: GitHub | null = null;
+  #enricher: Enricher | null = null;
+  /** Thread id -> updated_at when we marked it read; masks API lag on refresh. */
+  #localRead = new Map<string, string>();
+  #lastSelectId: string | null = null;
+  #toastId = 0;
+
+  // ------------------------------------------------------------ derived view
+
+  text = $derived(this.filterText.trim().toLowerCase());
+  filtersActive = $derived(this.reasons.size > 0 || this.types.size > 0 || this.text !== '');
+  all = $derived(Object.values(this.items));
+  unreadCount = $derived(this.all.filter((n) => n.unread).length);
+  groups = $derived.by(() => this.#buildGroups());
+  /** Visible row ids in display order (keyboard navigation). */
+  nav = $derived(this.groups.flatMap((g) => this.shown(g).map((n) => n.id)));
+  /** Every id matching the filters, including collapsed / beyond-cap rows. */
+  visibleIds = $derived(this.groups.flatMap((g) => g.items.map((n) => n.id)));
+  hasToken = $derived(this.settings.token !== '');
+
+  #matches(n: Thread): boolean {
+    if (this.reasons.size && !this.reasons.has(n.reason)) return false;
+    if (this.types.size && !this.types.has(n.subject.type)) return false;
+    if (this.text) {
+      const num = subjectNumber(n);
+      const hay = `${n.subject.title} ${n.repository.full_name} ${num ? `#${num}` : ''}`.toLowerCase();
+      if (!this.text.split(/\s+/).every((t) => hay.includes(t))) return false;
+    }
+    return true;
+  }
+
+  #buildGroups(): RepoGroup[] {
+    const map = new Map<string, Thread[]>();
+    for (const n of this.all) {
+      if (!this.#matches(n)) continue;
+      const k = n.repository.full_name;
+      const list = map.get(k);
+      if (list) list.push(n);
+      else map.set(k, [n]);
+    }
+    const out = [...map].map(([repo, items]) => {
+      items.sort(byNewest);
+      return {
+        repo,
+        items,
+        repository: items[0].repository,
+        newest: items[0].updated_at,
+        unread: items.filter((n) => n.unread).length,
+      };
+    });
+    return out.sort((a, b) => b.newest.localeCompare(a.newest));
+  }
+
+  shown(g: RepoGroup): Thread[] {
+    if (this.collapsed.has(g.repo)) return [];
+    const cap = this.settings.repoCap;
+    return this.expanded.has(g.repo) || g.items.length <= cap ? g.items : g.items.slice(0, cap);
+  }
+
+  groupOf(id: string | null): RepoGroup | undefined {
+    const n = id ? this.items[id] : undefined;
+    return n ? this.groups.find((g) => g.repo === n.repository.full_name) : undefined;
+  }
+
+  infoFor(n: Thread): SubjectInfo {
+    return this.info[infoKey(n)] ?? {};
+  }
+
+  rowUrl(n: Thread): string {
+    const base = this.infoFor(n).url ?? subjectHtmlUrl(n);
+    return n.unread ? latestCommentUrl(n, base) : base;
+  }
+
+  // ------------------------------------------------------------ loading
+
+  async init() {
+    this.applySettings(await getSettings(), true);
+    setInterval(() => {
+      this.now = Date.now();
+    }, 60_000);
+  }
+
+  #pollTimer: ReturnType<typeof setInterval> | undefined;
+
+  applySettings(s: Settings, first = false) {
+    const prev = this.settings;
+    this.settings = s;
+    if (first || s.token !== prev.token) {
+      this.#gh = s.token ? new GitHub(s.token) : null;
+      this.info = {};
+      this.#enricher = this.#gh ? new Enricher(this.#gh, this.info) : null;
+      this.items = {};
+      this.#localRead.clear();
+      this.selected.clear();
+      this.notice = this.#gh
+        ? null
+        : { text: 'No GitHub token configured. ', settingsLink: 'Open settings', after: ' to add one.' };
+      this.load(true);
+    } else if (s.showRead !== prev.showRead) {
+      this.load(true);
+    }
+    if (first || s.pollMinutes !== prev.pollMinutes) {
+      clearInterval(this.#pollTimer);
+      this.#pollTimer = setInterval(() => this.load(false), Math.max(1, s.pollMinutes) * 60_000);
+    }
+  }
+
+  /**
+   * full=true replaces the list with what the server says. full=false (auto-refresh) adds and
+   * updates items but keeps rows you marked read in place, so the list doesn't jump under you.
+   */
+  async load(full: boolean) {
+    if (!this.#gh || this.loading) return;
+    this.loading = true;
+    this.status = 'Loading…';
+    try {
+      const showRead = this.settings.showRead;
+      const { items, truncated } = await this.#gh.listNotifications({ all: showRead, maxPages: showRead ? 10 : 40 });
+      const next: Record<string, Thread> = {};
+      for (const n of items) {
+        const lr = this.#localRead.get(n.id);
+        if (lr && n.unread) {
+          if (n.updated_at <= lr) n.unread = false;
+          else this.#localRead.delete(n.id); // new activity since we read it
+        }
+        next[n.id] = n;
+      }
+      if (full) {
+        for (const id of this.#localRead.keys()) if (!(id in next)) this.#localRead.delete(id);
+      } else {
+        for (const n of this.all) {
+          if (!(n.id in next) && !n.unread && this.#localRead.has(n.id)) next[n.id] = $state.snapshot(n) as Thread;
+        }
+      }
+
+      const prevFocus = this.focusId;
+      const prevIdx = prevFocus ? this.nav.indexOf(prevFocus) : -1;
+      this.truncated = truncated;
+      this.items = next;
+      for (const id of this.selected) if (!(id in next)) this.selected.delete(id);
+      if (prevFocus && !(prevFocus in next)) {
+        this.focusId = prevIdx >= 0 ? (this.nav[Math.min(prevIdx, this.nav.length - 1)] ?? null) : null;
+      }
+      this.lastFetch = Date.now();
+      this.notice = truncated
+        ? { text: `Showing the first ${items.length} notifications (page limit reached).` }
+        : null;
+      this.status = `Updated ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+      this.#pushBadge();
+      this.loading = false;
+      await this.#enricher?.run(Object.values(this.items));
+    } catch (e) {
+      console.error(e);
+      const err = e as { status?: number; message?: string };
+      if (err.status === 401) {
+        this.notice = { text: 'GitHub rejected the token (401). ', settingsLink: 'Check settings', after: '.' };
+      } else {
+        this.toast(`Refresh failed: ${err.message}`, 'error');
+      }
+      this.status = 'Error';
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  #pushBadge() {
+    if (this.settings.showRead && this.truncated) return; // count would be wrong
+    browser.runtime.sendMessage({ type: 'badge', count: this.unreadCount }).catch(() => {});
+  }
+
+  // ------------------------------------------------------------ focus
+
+  setFocus(id: string | null, scroll = true) {
+    this.focusId = id;
+    if (scroll && id) {
+      tick().then(() => document.querySelector(`[data-row="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }));
+    }
+  }
+
+  moveFocus(delta: number) {
+    const nav = this.nav;
+    if (!nav.length) return;
+    const i = this.focusId ? nav.indexOf(this.focusId) : -1;
+    const next = i < 0 ? (delta > 0 ? 0 : nav.length - 1) : Math.max(0, Math.min(nav.length - 1, i + delta));
+    this.setFocus(nav[next]);
+  }
+
+  moveGroup(delta: number) {
+    const withRows = this.groups.filter((g) => this.shown(g).length);
+    if (!withRows.length) return;
+    const cur = this.groupOf(this.focusId);
+    let i = cur ? withRows.findIndex((g) => g.repo === cur.repo) : -1;
+    i = i < 0 ? (delta > 0 ? 0 : withRows.length - 1) : Math.max(0, Math.min(withRows.length - 1, i + delta));
+    this.setFocus(this.shown(withRows[i])[0].id);
+    if (i === 0) window.scrollTo({ top: 0 });
+  }
+
+  /** The id focus should move to if `ids` disappear. */
+  #focusAfterRemoving(ids: string[]): string | null {
+    const gone = new Set(ids);
+    if (!this.focusId || !gone.has(this.focusId)) return this.focusId;
+    const nav = this.nav;
+    const i = nav.indexOf(this.focusId);
+    const after = nav.slice(i + 1).find((id) => !gone.has(id));
+    const before = nav
+      .slice(0, i)
+      .reverse()
+      .find((id) => !gone.has(id));
+    return after ?? before ?? null;
+  }
+
+  // ------------------------------------------------------------ actions
+
+  /** Selected ids, or the focused one. */
+  targets(): string[] {
+    if (this.selected.size) return [...this.selected];
+    return this.focusId ? [this.focusId] : [];
+  }
+
+  #threads(ids: string[]): Thread[] {
+    return ids.map((id) => this.items[id]).filter(Boolean);
+  }
+
+  /** Optimistically flip items to read, run `request`, revert whatever it reports as failed. */
+  async #optimisticRead(items: Thread[], request: (xs: Thread[]) => Promise<Thread[]>, failMsg: string) {
+    if (!items.length) return;
+    for (const n of items) {
+      n.unread = false;
+      this.#localRead.set(n.id, n.updated_at);
+    }
+    this.#pushBadge();
+    const failed = await request(items);
+    if (failed.length) {
+      for (const n of failed) {
+        n.unread = true;
+        this.#localRead.delete(n.id);
+      }
+      this.#pushBadge();
+      this.toast(failMsg.replace('{n}', String(failed.length)), 'error');
+    }
+  }
+
+  /** One API call for a whole batch: all items fail together. */
+  #batch(fn: () => Promise<unknown>) {
+    return async (items: Thread[]) => {
+      try {
+        await fn();
+        return [];
+      } catch (e) {
+        console.warn(e);
+        return items;
+      }
+    };
+  }
+
+  markRead(ids: string[]) {
+    const gh = this.#gh;
+    if (!gh) return Promise.resolve();
+    return this.#optimisticRead(
+      this.#threads(ids).filter((n) => n.unread),
+      (xs) => runPool(xs, (n) => gh.markRead(n.id)),
+      "Couldn't mark {n} notification(s) read",
+    );
+  }
+
+  /**
+   * Everything in a repo. With no filters this is one repo-level call, bounded by the newest
+   * timestamp shown so anything that arrived since stays unread.
+   */
+  markGroupRead(repo: string) {
+    const g = this.groups.find((x) => x.repo === repo);
+    const gh = this.#gh;
+    if (!g || !gh) return;
+    if (this.filtersActive || this.truncated) return this.markRead(g.items.map((n) => n.id));
+    return this.#optimisticRead(
+      g.items.filter((n) => n.unread),
+      this.#batch(() => gh.markRepoRead(repo, g.newest)),
+      `Couldn't mark ${repo} read`,
+    );
+  }
+
+  markAllRead() {
+    const gh = this.#gh;
+    if (!gh) return;
+    if (this.filtersActive || this.truncated) return this.markRead(this.visibleIds);
+    const items = this.#threads(this.visibleIds).filter((n) => n.unread);
+    const newest =
+      items
+        .map((n) => n.updated_at)
+        .sort()
+        .at(-1) ?? ''; // ISO strings sort chronologically
+    return this.#optimisticRead(
+      items,
+      this.#batch(() => gh.markAllRead(newest)),
+      "Couldn't mark all read",
+    );
+  }
+
+  /** Optimistically remove rows, run `fn` per item, put failures back. */
+  async #removeWith(ids: string[], fn: (n: Thread) => Promise<unknown>, verb: string) {
+    const items = this.#threads(ids).map((n) => $state.snapshot(n) as Thread);
+    if (!items.length) return;
+    this.focusId = this.#focusAfterRemoving(ids);
+    for (const n of items) {
+      delete this.items[n.id];
+      this.selected.delete(n.id);
+    }
+    this.#pushBadge();
+    const failed = await runPool(items, fn);
+    if (failed.length) {
+      for (const n of failed) this.items[n.id] = n;
+      this.#pushBadge();
+      this.toast(`Couldn't ${verb} ${failed.length} notification(s)`, 'error');
+    }
+  }
+
+  markDone(ids: string[]) {
+    const gh = this.#gh;
+    if (!gh) return;
+    return this.#removeWith(ids, (n) => gh.markDone(n.id), 'mark done');
+  }
+
+  markGroupDone(repo: string) {
+    const g = this.groups.find((x) => x.repo === repo);
+    if (g) return this.markDone(g.items.map((n) => n.id));
+  }
+
+  async unsubscribe(ids: string[]) {
+    const gh = this.#gh;
+    if (!gh || !ids.length) return;
+    await this.#removeWith(
+      ids,
+      async (n) => {
+        await gh.unsubscribe(n.id);
+        await gh.markDone(n.id);
+      },
+      'unsubscribe from',
+    );
+    this.toast(`Unsubscribed from ${ids.length} thread(s)`);
+  }
+
+  async open(id: string, background: boolean) {
+    const n = this.items[id];
+    if (!n) return;
+    await browser.tabs.create({ url: this.rowUrl(n), active: !background });
+    this.opened(id);
+  }
+
+  /** Called after the browser opened a row's link (middle/modifier click) or we did. */
+  opened(id: string) {
+    this.setFocus(id, false);
+    if (this.settings.markReadOnOpen) this.markRead([id]);
+  }
+
+  // ------------------------------------------------------------ selection / layout
+
+  toggleSelect(id: string, range = false) {
+    const nav = this.nav;
+    if (range && this.#lastSelectId && nav.includes(this.#lastSelectId)) {
+      const a = nav.indexOf(this.#lastSelectId);
+      const b = nav.indexOf(id);
+      const on = !this.selected.has(id);
+      for (const x of nav.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+        if (on) this.selected.add(x);
+        else this.selected.delete(x);
+      }
+    } else if (this.selected.has(id)) this.selected.delete(id);
+    else this.selected.add(id);
+    this.#lastSelectId = id;
+  }
+
+  selectGroup(repo: string) {
+    const g = this.groups.find((x) => x.repo === repo);
+    if (!g) return;
+    const all = g.items.every((n) => this.selected.has(n.id));
+    for (const n of g.items) {
+      if (all) this.selected.delete(n.id);
+      else this.selected.add(n.id);
+    }
+  }
+
+  selectAllToggle() {
+    const ids = this.visibleIds;
+    const all = ids.length > 0 && ids.every((id) => this.selected.has(id));
+    this.selected.clear();
+    if (!all) for (const id of ids) this.selected.add(id);
+  }
+
+  toggleCollapse(repo: string) {
+    if (this.collapsed.has(repo)) {
+      this.collapsed.delete(repo);
+      return;
+    }
+    const focusedRepo = this.groupOf(this.focusId)?.repo;
+    const idx = this.groups.findIndex((g) => g.repo === repo);
+    this.collapsed.add(repo);
+    if (focusedRepo === repo) {
+      const next = this.groups.slice(idx + 1).find((g) => this.shown(g).length);
+      this.focusId = next ? this.shown(next)[0].id : null;
+    }
+  }
+
+  toggleExpand(repo: string) {
+    if (this.expanded.has(repo)) this.expanded.delete(repo);
+    else this.expanded.add(repo);
+  }
+
+  collapseAll() {
+    for (const g of this.groups) this.collapsed.add(g.repo);
+  }
+
+  toggleFilter(kind: 'reason' | 'type', value: string) {
+    const set = kind === 'reason' ? this.reasons : this.types;
+    if (set.has(value)) set.delete(value);
+    else set.add(value);
+  }
+
+  clearFilters() {
+    this.reasons.clear();
+    this.types.clear();
+    this.filterText = '';
+  }
+
+  // ------------------------------------------------------------ toasts
+
+  toast(msg: string, kind: Toast['kind'] = 'info') {
+    const id = ++this.#toastId;
+    this.toasts.push({ id, msg, kind });
+    setTimeout(
+      () => {
+        this.toasts = this.toasts.filter((t) => t.id !== id);
+      },
+      kind === 'error' ? 8000 : 3000,
+    );
+  }
+}
+
+export const inbox = new Inbox();

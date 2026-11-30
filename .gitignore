@@ -1,4 +1,7 @@
 node_modules/
+.output/
+.wxt/
 dist/
 web-ext-artifacts/
 .amo-upload-uuid
+web-ext.config.ts
