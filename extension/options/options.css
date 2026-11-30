@@ -1,0 +1,30 @@
+.opts { max-width: 720px; margin: 0 auto; padding: 24px 20px 60px; }
+.opts h1 { font-size: 22px; }
+.card { margin-bottom: 18px; padding: 4px 18px 14px; border: 1px solid var(--border); border-radius: 8px; }
+.card h2 { font-size: 16px; }
+.card.warn { background: var(--danger-bg); color: var(--danger-fg); padding-top: 14px; }
+.field-row { display: flex; gap: 8px; }
+.field-row input {
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.check, .num { display: block; margin: 8px 0; }
+.num input {
+  width: 64px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.status-line { min-height: 1.4em; font-size: 13px; }
+.status-line.ok { color: var(--open); }
+.status-line.err { color: var(--closed); }
+.small { font-size: 12px; }
+code { padding: 1px 4px; border-radius: 4px; background: var(--bg-sub); font-size: 12px; }

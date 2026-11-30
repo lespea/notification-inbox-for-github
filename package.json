@@ -1,0 +1,15 @@
+{
+  "name": "github-notification-inbox",
+  "private": true,
+  "description": "Firefox extension: fast, repo-grouped GitHub notifications inbox",
+  "devDependencies": {
+    "web-ext": "^10.8.0"
+  },
+  "webExt": {
+    "sourceDir": "extension",
+    "artifactsDir": "dist",
+    "build": {
+      "overwriteDest": true
+    }
+  }
+}
