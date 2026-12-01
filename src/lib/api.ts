@@ -39,6 +39,21 @@ export interface GraphQLResponse<T = unknown> {
   errors?: { message: string }[];
 }
 
+/**
+ * Where a client gets its token, asked before every request. A string given to the constructor is
+ * a fixed token (a pasted personal access token); auth.ts has the source for a sign-in, whose
+ * access token expires and is renewed.
+ */
+export interface TokenSource {
+  /** The token to send now; an expiring one is renewed first when due. Rejects if there is none. */
+  get(): Promise<string>;
+  /**
+   * A request sent with `used` was answered 401. Resolves to true if another token is available
+   * now (renewed here, or by another extension page meanwhile), so the request is worth one retry.
+   */
+  rejected(used: string): Promise<boolean>;
+}
+
 export interface GitHubOptions {
   /** How often a rate-limited request is retried after waiting out the limit. Default 3; 0 = never. */
   retries?: number;
@@ -81,16 +96,16 @@ function resetText(seconds: number, now: number): string {
 }
 
 export class GitHub {
-  readonly #token: string;
+  readonly #source: TokenSource;
   readonly #retries: number;
   readonly #onWait: ((seconds: number) => void) | undefined;
   /** Rate-limit pause: no request of this client is sent before this time (epoch ms). */
   #pausedUntil = 0;
-  /** getThread()'s cache, by thread id. Per client, so a new token starts with an empty one. */
+  /** getThread()'s cache, by thread id. Per client, so another account starts with an empty one. */
   readonly #threads = new Map<string, { etag: string; json: string }>();
 
-  constructor(token: string, options: GitHubOptions = {}) {
-    this.#token = token;
+  constructor(token: string | TokenSource, options: GitHubOptions = {}) {
+    this.#source = typeof token === 'string' ? { get: async () => token, rejected: async () => false } : token;
     this.#retries = Math.max(0, options.retries ?? 3);
     this.#onWait = options.onWait;
   }
@@ -121,14 +136,18 @@ export class GitHub {
    * of at most MAX_WAIT seconds, every request of this client pauses that long and this one is
    * retried, up to `retries` times. Otherwise it fails with an ApiError saying when the limit resets.
    *
+   * A 401 is retried once, with a new token, if the token source has one (see TokenSource).
+   *
    * Any status but 2xx throws an ApiError, except a 304 answering a conditional request (an
    * If-None-Match in `headers`), which is returned for the caller to use its cached copy.
    */
   async req(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<Response> {
     const url = apiUrl(path);
     const what = `${method} ${url.pathname}${url.search}`;
+    let renewed = false;
     for (let attempt = 0; ; attempt++) {
       await this.#whilePaused();
+      const token = await this.#source.get();
       const res = await fetch(url.href, {
         method,
         cache: 'no-store',
@@ -138,7 +157,7 @@ export class GitHub {
         redirect: 'follow',
         headers: {
           Accept: 'application/vnd.github+json',
-          Authorization: `Bearer ${this.#token}`,
+          Authorization: `Bearer ${token}`,
           'X-GitHub-Api-Version': '2022-11-28',
           ...(body ? { 'Content-Type': 'application/json' } : {}),
           ...headers,
@@ -160,6 +179,12 @@ export class GitHub {
         }
         res.body?.cancel().catch(() => {});
         this.#pause(wait);
+        continue;
+      }
+      if (res.status === 401 && !renewed && (await this.#source.rejected(token))) {
+        renewed = true;
+        attempt--; // not one of the rate-limit retries
+        res.body?.cancel().catch(() => {});
         continue;
       }
       if (res.status === 304 && headers?.['If-None-Match']) return res;

@@ -13,8 +13,17 @@
 // read, which is what restoring a done thread relies on; remove it from `threads` to make it gone),
 // mark-read flips `unread`, and every mutating call is recorded in `mutations`. Thread GETs carry an ETag and answer 304 to a matching
 // If-None-Match; pass the request headers as handle()'s fourth argument.
+//
+// It also fakes the two github.com login URLs of the OAuth device flow (see `auth` below): device
+// codes, expiring access tokens and single-use refresh tokens. Nothing happens by time: a test
+// approves, denies or expires a code and expires or revokes tokens through `auth`. API requests
+// that carry a token of the kind it issues (`gho_…`) must carry a live one, or get a 401; any other
+// token is taken for a personal access token and accepted, as before.
+//
+// Options: `clientId` makes every other client ID a 404 (what GitHub answers for an unknown app);
+// `interval` is the polling interval a device code asks for, in seconds (GitHub: 5).
 
-export function createFakeGitHub({ now = Date.now(), scenario = 'default' } = {}) {
+export function createFakeGitHub({ now = Date.now(), scenario = 'default', clientId = null, interval = 5 } = {}) {
   const API = 'https://api.github.com';
   const MIN = 60_000;
   const iso = (msAgo) => new Date(now - msAgo).toISOString();
@@ -214,14 +223,155 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default' } = {}
     return list.find(([k]) => k.toLowerCase() === name)?.[1];
   };
 
+  // ---------------------------------------------------------------- OAuth device flow
+
+  let serial = 0;
+  // Token-shaped, but put together here at run time: no token-like literal sits in the repository.
+  const secret = (prefix) => `${prefix}_fake${++serial}x${Math.random().toString(36).slice(2)}`;
+  const oauthError = (error, description) => json({ error, error_description: description, error_uri: 'about:blank' });
+  const auth = {
+    /** Off: asking for a device code answers `device_flow_disabled`. */
+    deviceFlow: true,
+    /** Seconds a device code asks to be left between polls, and what a `slow_down` raises it to. */
+    interval,
+    slowDownInterval: interval + 5,
+    /** Lifetimes handed out with new tokens (seconds). `expiring = false`: tokens without expiry or refresh token. */
+    expiring: true,
+    expiresIn: 28_800,
+    refreshExpiresIn: 15_897_600,
+    /** { deviceCode, userCode, scopes, state: 'pending' | 'approved' | 'denied' | 'expired' | 'used' } */
+    devices: [],
+    /** { access, refresh, scopes, live, refreshUsed }: `live` is the access token, `refreshUsed` the refresh token. */
+    tokens: [],
+    /** Every request to the login URLs, in order: 'code', 'poll', 'refresh'. */
+    requests: [],
+    /** Refresh requests, whatever their outcome. */
+    get refreshes() {
+      return auth.requests.filter((r) => r === 'refresh').length;
+    },
+    /** The next `n` polls answer `slow_down`. */
+    slowDown(n = 1) {
+      slow += n;
+    },
+    /** What the user does at github.com/login/device, for the pending code (or the one given). */
+    approve: (userCode) => settle(userCode, 'approved'),
+    deny: (userCode) => settle(userCode, 'denied'),
+    /** The 15 minutes are up. */
+    expireCode: (userCode) => settle(userCode, 'expired'),
+    /** Every access token stops working, as after 8 hours. Refresh tokens still work. */
+    expireAccessTokens() {
+      for (const t of auth.tokens) t.live = false;
+    },
+    /** The user revoked the app on GitHub: no token works, and no refresh token is accepted. */
+    revoke() {
+      for (const t of auth.tokens) {
+        t.live = false;
+        t.refreshUsed = true;
+      }
+    },
+    /** The newest token pair. */
+    get current() {
+      return auth.tokens.at(-1);
+    },
+  };
+  let slow = 0;
+  const settle = (userCode, state) => {
+    const device = auth.devices.findLast((d) => d.state === 'pending' && (!userCode || d.userCode === userCode));
+    if (!device) throw new Error(`fake GitHub: no pending device code${userCode ? ` ${userCode}` : ''}`);
+    device.state = state;
+    return device;
+  };
+  const issue = (scopes) => {
+    const t = {
+      access: secret('gho'),
+      refresh: auth.expiring ? secret('ghr') : null,
+      scopes,
+      live: true,
+      refreshUsed: false,
+    };
+    auth.tokens.push(t);
+    return json({
+      access_token: t.access,
+      token_type: 'bearer',
+      scope: scopes.join(','),
+      ...(auth.expiring
+        ? { expires_in: auth.expiresIn, refresh_token: t.refresh, refresh_token_expires_in: auth.refreshExpiresIn }
+        : {}),
+    });
+  };
+
+  function login(method, path, body) {
+    const form = Object.fromEntries(new URLSearchParams(body ?? ''));
+    const known = path === '/login/device/code' || path === '/login/oauth/access_token';
+    if (method !== 'POST' || !known || (clientId !== null && form.client_id !== clientId)) {
+      return json({ error: 'Not Found' }, 404);
+    }
+    if (path === '/login/device/code') {
+      auth.requests.push('code');
+      if (!auth.deviceFlow) {
+        return oauthError('device_flow_disabled', 'Device Flow must be explicitly enabled for this App');
+      }
+      const letters = () => Array.from({ length: 4 }, () => 'BCDFGHJKLMNPQRSTVWXZ'[Math.floor(Math.random() * 20)]);
+      const device = {
+        deviceCode: secret('device'),
+        userCode: `${letters().join('')}-${letters().join('')}`,
+        // offline_access asks for an expiring token; it is not a scope the token then has.
+        scopes: (form.scope ?? '').split(/[\s,]+/).filter((x) => x && x !== 'offline_access'),
+        state: 'pending',
+      };
+      auth.devices.push(device);
+      return json({
+        device_code: device.deviceCode,
+        user_code: device.userCode,
+        verification_uri: 'https://github.com/login/device',
+        expires_in: 899,
+        interval: auth.interval,
+      });
+    }
+    if (form.grant_type === 'urn:ietf:params:oauth:grant-type:device_code') {
+      auth.requests.push('poll');
+      const device = auth.devices.find((d) => d.deviceCode === form.device_code);
+      if (!device || device.state === 'used')
+        return oauthError('incorrect_device_code', 'The device_code is incorrect.');
+      if (slow > 0) {
+        slow--;
+        return json({ error: 'slow_down', error_description: 'Too many requests.', interval: auth.slowDownInterval });
+      }
+      if (device.state === 'pending')
+        return oauthError('authorization_pending', 'The authorization request is still pending.');
+      if (device.state === 'denied') return oauthError('access_denied', 'The authorization request was denied.');
+      if (device.state === 'expired') return oauthError('expired_token', 'The device_code has expired.');
+      device.state = 'used';
+      return issue(device.scopes);
+    }
+    if (form.grant_type === 'refresh_token') {
+      auth.requests.push('refresh');
+      const t = auth.tokens.find((x) => x.refresh !== null && x.refresh === form.refresh_token);
+      // Unknown, already used (they are single-use), or revoked.
+      if (!t || t.refreshUsed)
+        return oauthError('bad_refresh_token', 'The refresh token passed is incorrect or expired.');
+      // Using it ends the old pair: its access token stops working at once.
+      t.refreshUsed = true;
+      t.live = false;
+      return issue(t.scopes);
+    }
+    return oauthError('unsupported_grant_type', 'The grant_type is not supported.');
+  }
+
   function handle(method, url, body, headers) {
     const u = new URL(url);
     const path = u.pathname;
+    if (u.hostname === 'github.com') return login(method, path, body);
+    // A token of the kind issued above has to be a live one. Anything else passes for a PAT.
+    const bearer = /^Bearer (.+)$/.exec(header(headers, 'authorization') ?? '')?.[1] ?? '';
+    const issued = auth.tokens.find((t) => t.access === bearer);
+    if (bearer.startsWith('gho_') && !issued?.live) return json({ message: 'Bad credentials' }, 401);
     if (method !== 'GET' && path !== '/graphql') {
       mutations.push(`${method} ${path}${body ? ` ${body}` : ''}`);
     }
     if (method === 'GET' && path === '/user') {
-      return json({ login: 'octocat', id: 583231 }, 200, { 'X-OAuth-Scopes': 'notifications, repo' });
+      const scopes = issued ? issued.scopes.join(', ') : 'notifications, repo';
+      return json({ login: 'octocat', id: 583231 }, 200, { 'X-OAuth-Scopes': scopes });
     }
     if (method === 'GET' && path === '/notifications') return list(u);
     if (method === 'POST' && path === '/graphql') return graphql(body);
@@ -275,7 +425,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default' } = {}
     return json({ message: `fake GitHub: no route for ${method} ${path}` }, 404);
   }
 
-  return { handle, mutations, threads };
+  return { handle, mutations, threads, auth };
 }
 
 /** What the inbox should show for the fake's threads (not injected; used by the tests in Node). */

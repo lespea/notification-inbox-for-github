@@ -1,11 +1,36 @@
-// Unit tests for the API client and URL helpers: `just unit`. No dependencies and no network.
+// Unit tests for the API client, sign-in and credential logic, and URL helpers: `just unit`. No
+// dependencies and no network.
 //
 // The TypeScript sources are imported as they are: Node strips the types. That only works for
 // modules whose sole TS-only syntax is erasable (type annotations, `import type`), which is why
-// src/lib/api.ts and src/lib/urls.ts avoid constructor parameter properties and enums.
+// src/lib/api.ts, auth.ts, oauth.ts and urls.ts avoid constructor parameter properties and enums
+// (and why auth.ts imports its neighbours with the `.ts` extension).
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { ApiError, GitHub } from '../src/lib/api.ts';
+import {
+  Auth,
+  accessKey,
+  accountInfo,
+  accountKey,
+  activeCredential,
+  EARLY_MS,
+  needsRefresh,
+  newCredential,
+  RETRY_MS,
+  renewedCredential,
+  SIGN_IN_AGAIN,
+} from '../src/lib/auth.ts';
+import {
+  CLIENT_ID,
+  LOGIN_URLS,
+  loginRequest,
+  OAuthError,
+  pollForToken,
+  refreshAccessToken,
+  requestDeviceCode,
+  signInErrorText,
+} from '../src/lib/oauth.ts';
 import { avatarUrl, githubUrl, repoUrl, subjectHtmlUrl } from '../src/lib/urls.ts';
 import { createFakeGitHub } from './fake-github.mjs';
 
@@ -25,7 +50,7 @@ beforeEach(() => {
   calls = [];
   replies = [];
   globalThis.fetch = async (url, opts = {}) => {
-    const call = { url: String(url), method: opts.method ?? 'GET', headers: { ...opts.headers } };
+    const call = { url: String(url), method: opts.method ?? 'GET', headers: { ...opts.headers }, opts };
     calls.push(call);
     const reply = replies.shift();
     assert.ok(reply, `unexpected request: ${call.method} ${call.url}`);
@@ -393,6 +418,539 @@ test('getThread() against the fake GitHub: 304 until the thread changes', async 
   const etag = fake.handle('GET', `${API}/notifications/threads/${id}`, null).headers.ETag;
   const bidi = [{ name: 'If-None-Match', value: { type: 'string', value: etag } }];
   assert.equal(fake.handle('GET', `${API}/notifications/threads/${id}`, null, bidi).status, 304);
+});
+
+// ---------------------------------------------------------------- sign-in: the two login URLs (oauth.ts)
+
+const DEVICE_URL = 'https://github.com/login/device/code';
+const TOKEN_URL = 'https://github.com/login/oauth/access_token';
+const HOUR = 3_600_000;
+const formOf = (call) => Object.fromEntries(new URLSearchParams(call.opts.body));
+const deviceReply = (over = {}) =>
+  json({
+    device_code: 'device-1',
+    user_code: 'WDJB-MJHT',
+    verification_uri: 'https://github.com/login/device',
+    expires_in: 899,
+    interval: 5,
+    ...over,
+  });
+const tokenReply = (n, over = {}) =>
+  json({
+    access_token: `access-${n}`,
+    token_type: 'bearer',
+    scope: 'notifications',
+    expires_in: 28_800,
+    refresh_token: `refresh-${n}`,
+    refresh_token_expires_in: 15_897_600,
+    ...over,
+  });
+
+test('the sign-in code may reach only the two login URLs', async () => {
+  assert.deepEqual([...LOGIN_URLS].sort(), [DEVICE_URL, TOKEN_URL].sort());
+  const refused = [
+    'https://api.github.com/user',
+    'https://github.com/login/oauth/authorize',
+    'https://github.com/login/device',
+    'https://github.com/login',
+    'https://github.com/login/device/code/',
+    'https://github.com/login/device/code?x=1',
+    'https://github.com/login/oauth/access_token#x',
+    'http://github.com/login/device/code',
+    'https://github.com.evil.example/login/device/code',
+    'https://github.com@evil.example/login/oauth/access_token',
+    'https://evil.example/login/oauth/access_token',
+    'https://GITHUB.COM/login/device/code',
+    '/login/device/code',
+    '',
+  ];
+  for (const url of refused) {
+    await assert.rejects(
+      loginRequest(url, { client_id: CLIENT_ID }),
+      (e) => e instanceof OAuthError && e.code === 'refused',
+      url,
+    );
+  }
+  assert.equal(calls.length, 0, 'nothing reached fetch()');
+});
+
+test('requestDeviceCode() sends the client ID and scopes, and nothing else', async () => {
+  replies.push(deviceReply());
+  const device = await requestDeviceCode(['notifications', 'repo']);
+  assert.deepEqual(device, { deviceCode: 'device-1', userCode: 'WDJB-MJHT', expiresIn: 899, interval: 5 });
+  const [c] = calls;
+  assert.equal(c.url, DEVICE_URL);
+  assert.equal(c.method, 'POST');
+  assert.deepEqual(formOf(c), { client_id: CLIENT_ID, scope: 'notifications repo offline_access' });
+  assert.deepEqual(c.headers, { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' });
+  assert.equal(c.opts.credentials, 'omit', 'no github.com cookies');
+  assert.equal(c.opts.redirect, 'error');
+});
+
+test('requestDeviceCode() errors: unknown app, device flow off, no answer, garbage', async () => {
+  const code = (c) => (e) => e instanceof OAuthError && e.code === c;
+  replies.push(json({ error: 'Not Found' }, 404));
+  await assert.rejects(requestDeviceCode(['notifications']), code('app_unavailable'));
+  replies.push(json({ error: 'device_flow_disabled', error_description: 'Device Flow must be explicitly enabled' }));
+  await assert.rejects(requestDeviceCode(['notifications']), code('device_flow_disabled'));
+  replies.push(() => Promise.reject(new TypeError('NetworkError when attempting to fetch resource.')));
+  await assert.rejects(requestDeviceCode(['notifications']), code('network'));
+  replies.push(new Response('<html>Unicorn!</html>', { status: 503 }));
+  await assert.rejects(requestDeviceCode(['notifications']), code('network'));
+  replies.push(json({ hello: 'world' }));
+  await assert.rejects(requestDeviceCode(['notifications']), code('bad_response'));
+  // What the user is told.
+  assert.match(signInErrorText(new OAuthError('device_flow_disabled', 'x')), /device flow is switched off/);
+  assert.match(signInErrorText(new OAuthError('app_unavailable', 'x')), /doesn't recognise/);
+  assert.match(signInErrorText(new OAuthError('access_denied', 'x')), /cancelled on GitHub/);
+  assert.match(signInErrorText(new OAuthError('expired_token', 'x')), /expired/);
+  assert.match(signInErrorText(new OAuthError('network', 'Could not reach github.com')), /Could not reach github\.com/);
+});
+
+/** Poll on a mocked clock; resolves to [seconds after the start of each poll, the outcome]. */
+async function pollTimes(t, answers, device = {}, options = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
+  const times = [];
+  for (const a of answers) {
+    replies.push(() => {
+      times.push((Date.now() - NOW) / 1000);
+      return typeof a === 'function' ? a() : a;
+    });
+  }
+  const done = pollForToken(
+    { deviceCode: 'device-1', userCode: 'WDJB-MJHT', expiresIn: 900, interval: 5, ...device },
+    options,
+  ).then(
+    (v) => ({ ok: v }),
+    (e) => ({ err: e }),
+  );
+  let outcome;
+  done.then((o) => {
+    outcome = o;
+  });
+  for (let i = 0; i < 1000 && !outcome; i++) {
+    t.mock.timers.tick(1000);
+    await settle();
+  }
+  return [times, await done];
+}
+
+test('pollForToken() polls every interval, adds 5 s on slow_down, and returns the tokens', async (t) => {
+  const pending = json({ error: 'authorization_pending' });
+  const [times, { ok }] = await pollTimes(t, [
+    pending,
+    json({ error: 'slow_down', interval: 10 }),
+    json({ error: 'authorization_pending' }),
+    json({ error: 'slow_down' }), // no interval given: 5 s more anyway
+    json({ error: 'slow_down', interval: 3 }), // a smaller one doesn't speed polling up
+    tokenReply(1),
+  ]);
+  assert.deepEqual(times, [5, 10, 20, 30, 45, 65]);
+  assert.deepEqual(ok, {
+    accessToken: 'access-1',
+    scopes: ['notifications'],
+    expiresIn: 28_800,
+    refreshToken: 'refresh-1',
+    refreshExpiresIn: 15_897_600,
+  });
+  for (const c of calls) {
+    assert.equal(c.url, TOKEN_URL);
+    assert.deepEqual(formOf(c), {
+      client_id: CLIENT_ID,
+      device_code: 'device-1',
+      grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+    });
+    assert.equal(c.headers.Authorization, undefined);
+  }
+});
+
+test('pollForToken() stops on access_denied and expired_token', async (t) => {
+  let [, { err }] = await pollTimes(t, [json({ error: 'authorization_pending' }), json({ error: 'access_denied' })]);
+  assert.equal(err.code, 'access_denied');
+  t.mock.timers.reset();
+  [, { err }] = await pollTimes(t, [json({ error: 'expired_token' })]);
+  assert.equal(err.code, 'expired_token');
+  t.mock.timers.reset();
+  [, { err }] = await pollTimes(t, [json({ error: 'incorrect_device_code' })]);
+  assert.equal(err.code, 'incorrect_device_code');
+});
+
+test('pollForToken() gives up when the code expires, without asking again', async (t) => {
+  const pending = () => json({ error: 'authorization_pending' });
+  const [times, { err }] = await pollTimes(t, [pending, pending], { expiresIn: 12 });
+  assert.deepEqual(times, [5, 10]);
+  assert.equal(err.code, 'expired_token');
+});
+
+test('pollForToken() keeps polling through network errors', async (t) => {
+  const offline = [];
+  const [times, { ok }] = await pollTimes(
+    t,
+    [() => Promise.reject(new TypeError('NetworkError')), new Response('bad gateway', { status: 502 }), tokenReply(1)],
+    {},
+    { onWait: (_s, off) => offline.push(off) },
+  );
+  assert.deepEqual(times, [5, 10, 15]);
+  assert.deepEqual(offline, [false, true, true]);
+  assert.equal(ok.accessToken, 'access-1');
+});
+
+test('pollForToken() stops when cancelled', async (t) => {
+  const ctl = new AbortController();
+  const [times, { err }] = await pollTimes(
+    t,
+    [
+      () => {
+        ctl.abort();
+        return json({ error: 'authorization_pending' });
+      },
+    ],
+    {},
+    { signal: ctl.signal },
+  );
+  assert.deepEqual(times, [5]);
+  assert.equal(err.code, 'aborted');
+});
+
+test('refreshAccessToken() sends the refresh token only, to the token URL', async () => {
+  replies.push(tokenReply(2, { scope: 'notifications,repo' }));
+  const res = await refreshAccessToken('refresh-1');
+  assert.equal(calls[0].url, TOKEN_URL);
+  assert.deepEqual(formOf(calls[0]), { client_id: CLIENT_ID, grant_type: 'refresh_token', refresh_token: 'refresh-1' });
+  assert.equal(calls[0].headers.Authorization, undefined);
+  assert.deepEqual(res.scopes, ['notifications', 'repo']);
+  assert.equal(res.refreshToken, 'refresh-2');
+  replies.push(
+    json({ error: 'bad_refresh_token', error_description: 'The refresh token passed is incorrect or expired.' }),
+  );
+  await assert.rejects(
+    refreshAccessToken('refresh-1'),
+    (e) => e instanceof OAuthError && e.code === 'bad_refresh_token',
+  );
+});
+
+// ---------------------------------------------------------------- credentials and renewal (auth.ts)
+
+/** A stored sign-in: renewed 7 hours ago, so one hour left. */
+const signedIn = (over = {}) => ({
+  login: 'octocat',
+  scopes: ['notifications'],
+  accessToken: 'access-1',
+  obtainedAt: NOW - 7 * HOUR,
+  expiresAt: NOW + HOUR,
+  refreshToken: 'refresh-1',
+  refreshExpiresAt: NOW + 4000 * HOUR,
+  ...over,
+});
+const renewal = (n) => ({
+  accessToken: `access-${n}`,
+  scopes: null,
+  expiresIn: 28_800,
+  refreshToken: `refresh-${n}`,
+  refreshExpiresIn: 15_897_600,
+});
+
+/**
+ * storage.local, the Web Lock, the refresh request and the clock as several extension contexts
+ * share them. `ctx()` makes one context's Auth. The lock is one queue for all of them, like a Web
+ * Lock for the whole extension origin.
+ */
+function world({ oauth = null, token = '' } = {}) {
+  const w = {
+    store: { token, oauth },
+    now: NOW,
+    /** Refresh tokens sent to GitHub, in order. */
+    refreshes: [],
+    /** What GitHub does with a refresh request: (refreshToken, n) => TokenResponse (or throws). */
+    github: (_rt, n) => renewal(n),
+  };
+  let queue = Promise.resolve();
+  const env = {
+    read: async () => structuredClone(w.store),
+    write: async (patch) => {
+      Object.assign(w.store, structuredClone(patch));
+    },
+    lock: (fn) => {
+      const run = queue.then(fn);
+      queue = run.catch(() => {});
+      return run;
+    },
+    refresh: async (rt) => {
+      w.refreshes.push(rt);
+      await settle(); // an answer takes a moment
+      return w.github(rt, w.refreshes.length + 1);
+    },
+    now: () => w.now,
+  };
+  w.ctx = () => new Auth(env);
+  return w;
+}
+const apiOk = () => json({ login: 'octocat' }, 200, { 'X-OAuth-Scopes': 'notifications' });
+const badCredentials = () => json({ message: 'Bad credentials' }, 401);
+const authHeaders = () => calls.map((c) => c.headers.Authorization);
+
+test('expiry maths: renewed EARLY_MS before expiry, halfway for short lives, and after the clock jumps back', () => {
+  const o = signedIn({ obtainedAt: NOW, expiresAt: NOW + 8 * HOUR });
+  assert.equal(needsRefresh(o, NOW), false);
+  assert.equal(needsRefresh(o, NOW + 8 * HOUR - EARLY_MS - 1), false);
+  assert.equal(needsRefresh(o, NOW + 8 * HOUR - EARLY_MS), true);
+  assert.equal(needsRefresh(o, NOW + 30 * 24 * HOUR), true, 'long expired');
+  assert.equal(needsRefresh(o, NOW + 7 * HOUR, 2 * HOUR), true, 'a caller can ask for more margin');
+  const short = signedIn({ obtainedAt: NOW, expiresAt: NOW + 60_000 });
+  assert.equal(needsRefresh(short, NOW + 29_999), false);
+  assert.equal(needsRefresh(short, NOW + 30_000), true);
+  assert.equal(needsRefresh(o, NOW - 30_000), false, 'a little clock drift backwards is fine');
+  assert.equal(needsRefresh(o, NOW - 2 * 60_000), true, 'clock set back: the expiry time means nothing');
+  assert.equal(needsRefresh(signedIn({ expiresAt: null }), NOW + 1e12), false, 'does not expire');
+  assert.equal(needsRefresh(signedIn({ refreshToken: null }), NOW + 1e12), false, 'cannot be renewed');
+  assert.equal(needsRefresh(signedIn({ invalid: true }), NOW + 1e12), false);
+});
+
+test('new and renewed credentials: expiry times on the local clock from when the answer arrived', () => {
+  const res = { ...renewal(1), scopes: ['notifications'] };
+  const c = newCredential(res, { login: 'octocat', scopes: ['notifications', 'offline_access'] }, NOW);
+  assert.deepEqual(c, {
+    login: 'octocat',
+    scopes: ['notifications'],
+    accessToken: 'access-1',
+    obtainedAt: NOW,
+    expiresAt: NOW + 8 * HOUR,
+    refreshToken: 'refresh-1',
+    refreshExpiresAt: NOW + 15_897_600_000,
+  });
+  const forever = newCredential(
+    {
+      accessToken: 'a',
+      scopes: ['notifications', 'repo'],
+      expiresIn: null,
+      refreshToken: null,
+      refreshExpiresIn: null,
+    },
+    { login: 'octocat', scopes: [] },
+    NOW,
+  );
+  assert.equal(forever.expiresAt, null);
+  assert.deepEqual(forever.scopes, ['notifications', 'repo'], 'from the token response if /user lists none');
+  const next = renewedCredential(c, renewal(2), NOW + HOUR);
+  assert.deepEqual(next, {
+    ...c,
+    accessToken: 'access-2',
+    refreshToken: 'refresh-2',
+    obtainedAt: NOW + HOUR,
+    expiresAt: NOW + 9 * HOUR,
+    refreshExpiresAt: NOW + HOUR + 15_897_600_000,
+  });
+});
+
+test('which credential is active: a sign-in over a pasted token; the account survives a renewal', () => {
+  const o = signedIn();
+  assert.equal(activeCredential({ token: '', oauth: null }), null);
+  assert.deepEqual(activeCredential({ token: 'pat-1', oauth: null }), { kind: 'pat', token: 'pat-1' });
+  assert.equal(activeCredential({ token: 'pat-1', oauth: o }).kind, 'oauth');
+  assert.equal(activeCredential({ token: 'pat-1', oauth: { nonsense: true } }).kind, 'pat');
+  assert.equal(activeCredential({ token: '', oauth: signedIn({ invalid: true, accessToken: '' }) }).kind, 'oauth');
+  const key = (oauth, token = '') => accountKey(activeCredential({ token, oauth }));
+  assert.equal(key(o), key(signedIn({ accessToken: 'access-2', refreshToken: 'refresh-2' })), 'renewed: same account');
+  assert.notEqual(key(o), key(signedIn({ login: 'hubot' })));
+  assert.notEqual(key(null, 'pat-1'), key(null, 'pat-2'));
+  assert.notEqual(key(o), key(null, 'pat-1'));
+  assert.equal(key(null), '');
+  const access = (oauth) => accessKey(activeCredential({ token: '', oauth }));
+  assert.equal(access(o), access(signedIn({ accessToken: 'access-2' })));
+  assert.notEqual(access(o), access(signedIn({ scopes: ['notifications', 'repo'] })));
+  assert.notEqual(access(o), access(signedIn({ invalid: true })));
+  // What the settings page gets: no token in it.
+  const info = JSON.stringify(accountInfo(activeCredential({ token: '', oauth: o })));
+  assert.ok(!info.includes('access-1') && !info.includes('refresh-1'), info);
+  assert.deepEqual(accountInfo(activeCredential({ token: 'pat-1', oauth: null })), { kind: 'pat' });
+});
+
+test('a 401 renews the access token and the request goes again, once, with the new one', async () => {
+  const w = world({ oauth: signedIn() });
+  const gh = new GitHub(w.ctx().source());
+  replies.push(badCredentials(), apiOk());
+  assert.equal((await gh.user()).login, 'octocat');
+  assert.deepEqual(authHeaders(), ['Bearer access-1', 'Bearer access-2']);
+  assert.deepEqual(w.refreshes, ['refresh-1']);
+  assert.equal(w.store.oauth.accessToken, 'access-2');
+  assert.equal(w.store.oauth.refreshToken, 'refresh-2', 'the new refresh token is stored');
+  assert.equal(w.store.oauth.expiresAt, NOW + 8 * HOUR);
+  // A second 401 straight after a renewal is an error, not another renewal.
+  replies.push(badCredentials(), badCredentials());
+  await assert.rejects(gh.user(), (e) => e instanceof ApiError && e.status === 401);
+  assert.equal(w.refreshes.length, 2, 'one renewal per request');
+  assert.equal(calls.length, 4);
+});
+
+test('a token that is about to expire is renewed before the request goes out', async () => {
+  const w = world({ oauth: signedIn({ expiresAt: NOW + 60_000 }) });
+  replies.push(apiOk());
+  await new GitHub(w.ctx().source()).user();
+  assert.deepEqual(authHeaders(), ['Bearer access-2']);
+  assert.equal(w.refreshes.length, 1);
+});
+
+test('after days without the browser, the first request renews once and the rest reuse it', async () => {
+  const w = world({ oauth: signedIn({ obtainedAt: NOW - 72 * HOUR, expiresAt: NOW - 64 * HOUR }) });
+  const gh = new GitHub(w.ctx().source());
+  replies.push(apiOk(), apiOk(), apiOk());
+  await gh.user();
+  await Promise.all([gh.user(), gh.user()]);
+  assert.deepEqual(authHeaders(), ['Bearer access-2', 'Bearer access-2', 'Bearer access-2']);
+  assert.deepEqual(w.refreshes, ['refresh-1']);
+});
+
+test('single flight: several contexts (and requests) that find it expired make exactly one refresh', async () => {
+  const w = world({ oauth: signedIn({ expiresAt: NOW - 1000 }) });
+  const contexts = [w.ctx(), w.ctx(), w.ctx()];
+  const sources = contexts.flatMap((a) => [a.source(), a.source()]);
+  const tokens = await Promise.all(sources.map((s) => s.get()));
+  assert.deepEqual(new Set(tokens), new Set(['access-2']));
+  assert.deepEqual(w.refreshes, ['refresh-1']);
+  // And several 401s for the same old token at once: still one.
+  w.store.oauth = signedIn();
+  const before = w.refreshes.length;
+  const again = await Promise.all(contexts.map((a) => a.source().rejected('access-1')));
+  assert.deepEqual(again, [true, true, true]);
+  assert.equal(w.refreshes.length, before + 1);
+});
+
+test('inside the lock, storage is read again: a context that saw the old token does not refresh again', async () => {
+  const w = world({ oauth: signedIn() });
+  const a = w.ctx();
+  const b = w.ctx();
+  assert.equal(await b.source().get(), 'access-1'); // b's request is on its way with it…
+  assert.equal(await a.source().rejected('access-1'), true); // …while a renews after a 401
+  assert.deepEqual(w.refreshes, ['refresh-1']);
+  // b's request comes back 401 too (the old token died with the renewal): retry, no refresh.
+  assert.equal(await b.source().rejected('access-1'), true);
+  // Even when b went straight for the lock, it finds the new pair once inside.
+  assert.equal((await b.refresh('access-1', true)).outcome, 'fresh');
+  assert.equal(await b.source().get(), 'access-2');
+  assert.deepEqual(w.refreshes, ['refresh-1'], 'the used refresh token is never sent twice');
+});
+
+test('refresh token rejected: the sign-in is kept as "sign in again", without its tokens', async () => {
+  const w = world({ oauth: signedIn() });
+  w.github = () => {
+    throw new OAuthError('bad_refresh_token', 'bad_refresh_token: The refresh token passed is incorrect or expired.');
+  };
+  const gh = new GitHub(w.ctx().source());
+  replies.push(badCredentials());
+  await assert.rejects(gh.user(), (e) => e instanceof ApiError && e.status === 401);
+  assert.deepEqual(w.store.oauth, {
+    ...signedIn(),
+    accessToken: '',
+    expiresAt: null,
+    refreshToken: null,
+    refreshExpiresAt: null,
+    invalid: true,
+  });
+  // From now on: no request, no refresh, a 401 that says what to do.
+  await assert.rejects(gh.user(), (e) => e instanceof ApiError && e.status === 401 && e.message === SIGN_IN_AGAIN);
+  assert.equal(calls.length, 1);
+  assert.equal(w.refreshes.length, 1);
+  // It does not quietly fall back to a pasted token either.
+  w.store.token = 'pat-1';
+  await assert.rejects(new GitHub(w.ctx().source()).user(), (e) => e.status === 401);
+  assert.equal(calls.length, 1);
+});
+
+test('refresh token rejected on a proactive renewal: no API request at all', async () => {
+  const w = world({ oauth: signedIn({ expiresAt: NOW - HOUR }) });
+  w.github = () => {
+    throw new OAuthError('bad_refresh_token', 'bad_refresh_token');
+  };
+  await assert.rejects(new GitHub(w.ctx().source()).unreadCount(), (e) => e.status === 401);
+  assert.equal(calls.length, 0);
+  assert.equal(w.store.oauth.invalid, true);
+});
+
+test('network failure while renewing: the old pair is kept and tried again later; nobody is signed out', async () => {
+  const w = world({ oauth: signedIn({ expiresAt: NOW + 60_000 }) });
+  let offline = true;
+  w.github = (_rt, n) => {
+    if (offline) throw new OAuthError('network', 'Could not reach github.com');
+    return renewal(n);
+  };
+  const src = w.ctx().source();
+  assert.equal(await src.get(), 'access-1', 'not expired yet: still used');
+  assert.deepEqual(w.store.oauth, signedIn({ expiresAt: NOW + 60_000 }), 'storage untouched');
+  assert.equal(await src.get(), 'access-1');
+  assert.equal(w.refreshes.length, 1, 'no new attempt within RETRY_MS');
+  // Expired meanwhile, still offline: an error that is not a 401 (the badge stays, no "sign in again").
+  w.now += RETRY_MS + 60_000;
+  await assert.rejects(src.get(), (e) => e instanceof ApiError && e.status === 0 && /renew/.test(e.message));
+  assert.equal(w.store.oauth.refreshToken, 'refresh-1');
+  assert.ok(!w.store.oauth.invalid);
+  w.now += RETRY_MS;
+  offline = false;
+  assert.equal(await src.get(), 'access-4');
+  assert.deepEqual(w.refreshes, ['refresh-1', 'refresh-1', 'refresh-1']);
+});
+
+test('a client tied to an account sends nothing once another account is signed in', async () => {
+  const w = world({ oauth: signedIn() });
+  const auth = w.ctx();
+  const src = auth.source({ account: 'oauth:octocat' });
+  assert.equal(await src.get(), 'access-1');
+  w.store.oauth = signedIn({ login: 'hubot', accessToken: 'hubot-access' });
+  await assert.rejects(src.get(), (e) => e instanceof ApiError && e.status === 0);
+  assert.equal(await src.rejected('access-1'), false);
+});
+
+test('signing out while a renewal is in flight: the sign-out wins', async () => {
+  const w = world({ oauth: signedIn({ expiresAt: NOW - 1000 }) });
+  const auth = w.ctx();
+  const renewing = auth.source().get();
+  while (!w.refreshes.length) await new Promise((resolve) => setImmediate(resolve));
+  await auth.replace({ oauth: null });
+  assert.equal(await renewing, 'access-2');
+  assert.equal(w.store.oauth, null);
+  assert.equal(await auth.credential(), null);
+});
+
+test('sign-in and renewal against the fake GitHub', async (t) => {
+  const fake = createFakeGitHub({ clientId: CLIENT_ID });
+  globalThis.fetch = async (url, opts = {}) => {
+    const r = fake.handle(opts.method ?? 'GET', String(url), opts.body ?? null, opts.headers);
+    return new Response(r.body, { status: r.status, headers: r.headers });
+  };
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
+  const device = await requestDeviceCode(['notifications']);
+  assert.match(device.userCode, /^[A-Z]{4}-[A-Z]{4}$/);
+  fake.auth.slowDown();
+  const polled = pollForToken(device);
+  for (let i = 0; i < 6; i++) {
+    t.mock.timers.tick(1000);
+    await settle();
+  }
+  fake.auth.approve(device.userCode);
+  for (let i = 0; i < 20; i++) {
+    t.mock.timers.tick(1000);
+    await settle();
+  }
+  const first = await polled;
+  t.mock.timers.reset();
+  assert.deepEqual(fake.auth.requests, ['code', 'poll', 'poll']);
+  assert.deepEqual(first.scopes, ['notifications']);
+  assert.equal(first.expiresIn, 28_800);
+  const gh = (tok) => new GitHub(tok, { retries: 0 });
+  assert.deepEqual((await gh(first.accessToken).user()).scopes, ['notifications']);
+  const second = await refreshAccessToken(first.refreshToken);
+  await assert.rejects(gh(first.accessToken).user(), (e) => e.status === 401, 'the old access token died');
+  await assert.rejects(refreshAccessToken(first.refreshToken), (e) => e.code === 'bad_refresh_token', 'single-use');
+  await gh(second.accessToken).user();
+  fake.auth.expireAccessTokens();
+  await assert.rejects(gh(second.accessToken).user(), (e) => e.status === 401);
+  await refreshAccessToken(second.refreshToken);
+  fake.auth.revoke();
+  await assert.rejects(refreshAccessToken(fake.auth.current.refresh), (e) => e.code === 'bad_refresh_token');
+  assert.equal(fake.auth.refreshes, 4);
+  // A personal access token is still taken as before; an unknown client ID is a 404.
+  await gh('pat-1').user();
+  const other = await fetch(DEVICE_URL, { method: 'POST', body: 'client_id=someone-else' });
+  assert.equal(other.status, 404);
 });
 
 // ---------------------------------------------------------------- URLs that become links and images
