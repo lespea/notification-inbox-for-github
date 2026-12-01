@@ -64,17 +64,44 @@ Or with just (every recipe runs through `mise exec`, so shell activation is opti
 ```sh
 just install   # mise install + pnpm install --frozen-lockfile
 just build     # → .output/firefox-mv3 (unminified)
-just dev       # hot reload in Firefox Developer Edition, persistent profile in .dev-profile/
-just run       # same, built once, no hot reload
+just dev       # dev build, rebuilt + reloaded on every save (day-to-day development)
+just run       # the exact release build, built once (check what will ship)
 just lint      # build + svelte-check + biome + Mozilla add-on linter (strict)
 just fmt       # biome auto-format / safe fixes
 just smoke     # fast headless-DOM test against your real notifications
-just e2e       # real headless Firefox Developer Edition test + screenshots (add --dark)
+just e2e       # real headless Firefox Developer Edition test + screenshots (--dark, --read, --dev-build)
 just xpi       # unsigned .xpi in dist/ for a permanent Developer Edition install
+just zip       # extension + AMO source zip, then a check that neither contains secrets
 just update    # bump mise.lock (project tools only) and npm deps within package.json ranges
 ```
 
-`smoke` and `e2e` use `$GITHUB_TOKEN` (or `gh auth token`) and only read from GitHub: every
+### Secrets (fnox)
+
+`fnox.toml` holds three age-encrypted secrets, decrypted on demand by [fnox](https://github.com/jdx/fnox)
+(installed by `mise install`; needs your age key):
+
+| Secret | Used by |
+|---|---|
+| `TEST_PAT` | `just dev`: seeded as the token into an empty dev profile. `just smoke` / `just e2e`: the test token (`$GITHUB_TOKEN` overrides it, `gh auth token` is the fallback) |
+| `API_JWT_ISSUER`, `API_JWT_SECRET` | `just publish` / `just sign-unlisted`: decrypted only for the signing step (`fnox exec --only`) and handed to web-ext via its environment, never on the command line |
+
+The token only goes into **dev** builds (`.output/firefox-mv3-dev`). Release builds compile it to
+`""`, `fnox.toml` is excluded from the AMO source zip, and `just zip` (which `xpi`/`publish` run)
+fails if a token-shaped string or a secrets file ends up in either. Building from source does not
+need fnox. To rotate the dev token, clear it in the dev profile's settings page and restart `just dev`.
+
+### dev vs run
+
+- `just dev` builds a **development** build and keeps watching: save a file and the extension
+  rebuilds and reloads in the open browser. It includes WXT's reload helper and the seeded token.
+  Use it while working on the code.
+- `just run` builds the **release** build once and opens it: exactly what `just xpi` and
+  `just publish` ship, with nothing extra. Use it to check a release before shipping. It uses the
+  same profile, so the token from `just dev` is already there.
+
+### Tests
+
+`smoke` and `e2e` only read from GitHub: every
 mutating call is intercepted and never sent. `e2e` blocks them both in the page and at the
 network layer, and checks the guard works before pressing anything.
 
@@ -98,10 +125,8 @@ use `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" →
 
 ## Publishing to addons.mozilla.org
 
-One-time:
-
-1. Make an AMO account and API key at <https://addons.mozilla.org/developers/addon/api/key/>.
-2. In fish: `set -Ux AMO_JWT_ISSUER user:…` and `set -Ux AMO_JWT_SECRET …`
+One-time: make an AMO account and API key at <https://addons.mozilla.org/developers/addon/api/key/>
+and store them with `fnox set API_JWT_ISSUER` / `fnox set API_JWT_SECRET` (already done in this repo).
 
 Each release:
 

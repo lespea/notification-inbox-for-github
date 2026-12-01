@@ -65,7 +65,12 @@ export default defineConfig({
       gecko_android: { strict_min_version: '142.0' },
     },
   },
-  vite: () => ({
+  vite: (env) => ({
+    // Dev builds only (`just dev`, output in .output/firefox-mv3-dev): a GitHub token to seed into
+    // an empty profile. Production builds always get '' so a token can't end up in a release.
+    define: {
+      __DEV_GITHUB_TOKEN__: JSON.stringify(env.mode === 'development' ? (process.env.DEV_GITHUB_TOKEN ?? '') : ''),
+    },
     plugins: [tailwindcss(), Icons({ compiler: 'svelte', scale: 1 }), svelteRuntimeChunk(), relativePaths()],
     // Unminified output keeps AMO source review simple: the shipped code is readable as-is.
     build: { minify: false, sourcemap: false },
@@ -73,6 +78,7 @@ export default defineConfig({
   zip: {
     artifactTemplate: '{{name}}-{{version}}-{{browser}}.zip',
     sourcesTemplate: '{{name}}-{{version}}-sources.zip',
-    excludeSources: ['tests/**', 'dist/**'],
+    // fnox.toml holds (encrypted) signing keys and a test token: never upload it to AMO.
+    excludeSources: ['tests/**', 'dist/**', 'fnox.toml', 'web-ext.config.ts', '.dev-profile/**'],
   },
 });

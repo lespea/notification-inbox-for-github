@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { GitHub } from '../lib/api';
-import { getSettings, inboxUrl } from '../lib/settings';
+import { getSettings, inboxUrl, setSettings } from '../lib/settings';
 
 const ALARM = 'poll';
 
@@ -33,6 +33,11 @@ async function poll() {
   }
 }
 
+/** Dev builds: give an empty profile the token from $DEV_GITHUB_TOKEN (fnox TEST_PAT via `just dev`). */
+async function seedDevToken() {
+  if (__DEV_GITHUB_TOKEN__ && !(await getSettings()).token) await setSettings({ token: __DEV_GITHUB_TOKEN__ });
+}
+
 /** Focus an existing inbox tab if there is one, otherwise open a new one. */
 async function openInbox() {
   try {
@@ -44,8 +49,10 @@ async function openInbox() {
 }
 
 export default defineBackground(() => {
+  const seeded = seedDevToken();
   browser.runtime.onInstalled.addListener(async ({ reason }) => {
     ensureAlarm(true);
+    await seeded;
     if (reason === 'install' && !(await getSettings()).token) browser.runtime.openOptionsPage();
   });
   browser.runtime.onStartup.addListener(() => ensureAlarm(true));

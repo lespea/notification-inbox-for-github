@@ -4,6 +4,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 pnpm := "mise exec -- pnpm"
+fnox := "mise exec -- fnox"
 output := ".output/firefox-mv3"
 
 default:
@@ -14,11 +15,14 @@ install:
     mise install
     {{ pnpm }} install --frozen-lockfile
 
-# Dev mode with hot reload in Firefox Developer Edition (override with $FIREFOX), using a
-# persistent profile in .dev-profile/ so your token survives restarts.
+# Day-to-day development: a dev build (.output/firefox-mv3-dev) that rebuilds and reloads the
+# extension on every save, in Firefox Developer Edition (override with $FIREFOX) with the
+# persistent profile in .dev-profile/. An empty profile gets the fnox TEST_PAT as its token
+# (or $DEV_GITHUB_TOKEN); dev builds only, release builds never contain it.
+[doc('Hot-reloading dev build in Developer Edition (token from fnox TEST_PAT)')]
 dev:
     mkdir -p .dev-profile
-    {{ pnpm }} exec wxt -b firefox
+    DEV_GITHUB_TOKEN="${DEV_GITHUB_TOKEN:-$({{ fnox }} get TEST_PAT 2>/dev/null || true)}" {{ pnpm }} exec wxt -b firefox
 
 # Production build into .output/firefox-mv3
 build:
@@ -34,7 +38,10 @@ lint: build
 fmt:
     {{ pnpm }} exec biome check --write .
 
-# Run the built extension (no hot reload) in Developer Edition with the persistent dev profile
+# Try the exact release build (what `just xpi` / `just publish` ship): built once, no file watcher
+# or reload helper. Same browser and profile as `just dev`, so the token is already there once
+# `just dev` has run (release builds can't carry one themselves).
+[doc('Try the exact release build in Developer Edition (no reload)')]
 run *args: build
     mkdir -p .dev-profile
     {{ pnpm }} exec web-ext run --source-dir {{ output }} --firefox "${FIREFOX:-firefoxdeveloperedition}" \
@@ -43,16 +50,17 @@ run *args: build
 # Unsigned .xpi in dist/ for a permanent install in Developer Edition / Nightly
 # (about:config → xpinstall.signatures.required = false, then about:addons → Install Add-on From File)
 # Pass a folder your browser can see, e.g. `just xpi ~/Downloads` for a sandboxed (pwrap/bwrap) Firefox.
-xpi dest="dist": lint
-    {{ pnpm }} exec wxt zip -b firefox
+[doc('Unsigned .xpi for a permanent install (e.g. just xpi ~/Downloads)')]
+xpi dest="dist": zip
     mkdir -p "{{ dest }}"
     v="$(jq -r .version package.json)"; \
         cp ".output/notification-inbox-for-github-$v-firefox.zip" "{{ dest }}/notification-inbox-for-github-$v-unsigned.xpi" && \
         echo "→ {{ dest }}/notification-inbox-for-github-$v-unsigned.xpi"
 
-# Extension zip + AMO source zip in .output/
+# Extension zip + AMO source zip in .output/, checked for secrets
 zip: lint
     {{ pnpm }} exec wxt zip -b firefox
+    scripts/check-release.sh {{ output }} ".output/notification-inbox-for-github-$(jq -r .version package.json)-sources.zip"
 
 # Bump the patch version (AMO needs a new version number for every upload)
 bump:
@@ -60,32 +68,38 @@ bump:
     @jq -r '"version is now " + .version' package.json
 
 # Submit to addons.mozilla.org as a public (listed) add-on, with the source zip AMO requires.
-# Needs AMO_JWT_ISSUER / AMO_JWT_SECRET from https://addons.mozilla.org/developers/addon/api/key/
+# The AMO API keys (https://addons.mozilla.org/developers/addon/api/key/) are decrypted from
+# fnox.toml (API_JWT_ISSUER / API_JWT_SECRET) only for the signing step.
+[doc('Submit to AMO as a listed add-on (keys decrypted from fnox)')]
 publish: zip
-    {{ pnpm }} exec web-ext sign --source-dir {{ output }} --artifacts-dir dist \
-        --channel listed --amo-metadata amo-metadata.json \
-        --upload-source-code "$(ls .output/*-sources.zip)" \
-        --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+    {{ fnox }} exec --only 'API_JWT_*' -- mise exec -- scripts/sign.sh listed
 
 # Signed .xpi for private use without a public listing (lands in dist/)
+[doc('Signed unlisted .xpi from AMO (keys decrypted from fnox)')]
 sign-unlisted: zip
-    {{ pnpm }} exec web-ext sign --source-dir {{ output }} --artifacts-dir dist --channel unlisted \
-        --upload-source-code "$(ls .output/*-sources.zip)" \
-        --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+    {{ fnox }} exec --only 'API_JWT_*' -- mise exec -- scripts/sign.sh unlisted
+
+# Token for the tests: $GITHUB_TOKEN, else fnox TEST_PAT, else the gh CLI's token
+[private]
+test-token:
+    @echo "${GITHUB_TOKEN:-$({{ fnox }} get TEST_PAT 2>/dev/null || gh auth token)}"
 
 # Headless smoke test of the built inbox against your real notifications (mutations are intercepted,
-# never sent). Uses $GITHUB_TOKEN, or the gh CLI's token if that's unset.
+# never sent). Token: $GITHUB_TOKEN, else fnox TEST_PAT, else the gh CLI's.
+[doc('Fast headless-DOM test against your notifications (read-only)')]
 smoke *args: build
-    GITHUB_TOKEN="${GITHUB_TOKEN:-$(gh auth token)}" {{ pnpm }} exec node tests/smoke.mjs {{ args }}
+    GITHUB_TOKEN="$(just test-token)" {{ pnpm }} exec node tests/smoke.mjs {{ args }}
 
 # Bump the toolchain in mise.lock (only this project's tools; a bare `mise up` would also
 # upgrade globally configured tools) and npm deps within their package.json ranges.
+[doc('Bump project tools in mise.lock and npm deps within package.json ranges')]
 update:
     mise up $(mise ls --current --json | jq -r --arg f "$PWD/mise.toml" 'to_entries | map(select(any(.value[]; .source.path == $f))) | map(.key) | join(" ")')
     {{ pnpm }} update
 
 # End-to-end test in real headless Firefox Developer Edition (WebDriver BiDi) against your real
 # notifications; mutations are blocked. Screenshots land in .output/screenshots/. Pass --dark too.
+[doc('Real headless Firefox test + screenshots (read-only; --dark, --read, --dev-build)')]
 e2e *args: build
-    GITHUB_TOKEN="${GITHUB_TOKEN:-$(gh auth token)}" FIREFOX="${FIREFOX:-firefox-developer-edition}" \
+    GITHUB_TOKEN="$(just test-token)" FIREFOX="${FIREFOX:-firefox-developer-edition}" \
         {{ pnpm }} exec node tests/firefox.mjs {{ args }}

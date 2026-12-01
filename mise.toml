@@ -1,5 +1,5 @@
 # Toolchain. Requests are loose on purpose: the committed mise.lock pins exact versions and
-# checksums. `just update-tools` bumps them (a bare `mise up` would also touch global tools).
+# checksums. `just update` bumps them (a bare `mise up` would also touch global tools).
 [tools]
 node = "lts"
 pnpm = "latest"
@@ -7,6 +7,8 @@ pnpm = "latest"
 # backend picks the musl build. Switch back to `just = "latest"` once aqua-registry is fixed.
 "github:casey/just" = "latest"
 jq = "latest"
+# Secrets (TEST_PAT for dev/tests, AMO signing keys for publish) live age-encrypted in fnox.toml.
+# Only needed for those recipes; building from source does not use it.
 fnox = "latest"
 
 [settings]

@@ -18,7 +18,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const OUT = join(ROOT, '.output/firefox-mv3');
+// --dev-build: test the `just dev` build, whose token must come from its own DEV_GITHUB_TOKEN seed.
+const devBuild = process.argv.includes('--dev-build');
+const OUT = join(ROOT, devBuild ? '.output/firefox-mv3-dev' : '.output/firefox-mv3');
 const SHOTS = join(ROOT, '.output/screenshots');
 const FIREFOX = process.env.FIREFOX ?? 'firefox-developer-edition';
 const token = process.env.GITHUB_TOKEN;
@@ -144,11 +146,27 @@ handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
 // options page on first install (no token yet), so attach to that tab and move between extension
 // pages with same-origin navigations from inside it.
 const allContexts = async () => (await send('browsingContext.getTree')).contexts;
-let ctx = null;
-for (let i = 0; i < 50 && !ctx; i++, await wait(200)) {
-  ctx = (await allContexts()).find((c) => c.url.startsWith(`${BASE}/options.html`))?.context ?? null;
+// A dev build seeded with a token skips that, so go in through the github.com redirect instead.
+const entry = devBuild ? 'inbox.html' : 'options.html';
+if (devBuild) {
+  const first = (await allContexts())[0].context;
+  // Logged out, GitHub answers /notifications with a login redirect server-side, so click a
+  // /notifications link on the homepage instead (the content script intercepts it).
+  await send('browsingContext.navigate', { context: first, url: 'https://github.com/', wait: 'complete' });
+  await send('script.evaluate', {
+    target: { context: first },
+    awaitPromise: false,
+    expression: `(() => { const a = document.createElement('a'); a.href = '/notifications'; a.textContent = 'n'; document.body.prepend(a); a.click(); })()`,
+  });
 }
-assert.ok(ctx, 'options page did not open on install');
+let ctx = null;
+for (let i = 0; i < 75 && !ctx; i++, await wait(200)) {
+  ctx = (await allContexts()).find((c) => c.url.startsWith(`${BASE}/${entry}`))?.context ?? null;
+}
+assert.ok(
+  ctx,
+  devBuild ? 'github.com/notifications did not redirect to the inbox' : 'options page did not open on install',
+);
 
 const urlOf = async () => (await send('browsingContext.getTree', { root: ctx })).contexts[0].url;
 const navigate = (url) => send('browsingContext.navigate', { context: ctx, url, wait: 'complete' });
@@ -204,12 +222,15 @@ step(
   await evaluate(`browser.permissions.contains({ origins: ['https://api.github.com/*', 'https://github.com/*'] })`),
 );
 await evaluate(
-  `browser.storage.local.set({ token: ${JSON.stringify(token)}, repoCap: 5, workflow: ${JSON.stringify(workflow)}, opened: {} })`,
+  `browser.storage.local.set({ ${devBuild ? '' : `token: ${JSON.stringify(token)}, `}repoCap: 5, workflow: ${JSON.stringify(workflow)}, opened: {} })`,
 );
 await wait(300);
 await goExt('options.html');
 await until(`document.body.textContent.includes('Authenticated as')`, 15_000);
-step('options page validates the token', await evaluate(`document.body.textContent.includes('Authenticated as')`));
+step(
+  devBuild ? 'dev build seeded the token; options page validates it' : 'options page validates the token',
+  await evaluate(`document.body.textContent.includes('Authenticated as')`),
+);
 console.log(`  screenshot: ${await screenshot('options')}`);
 
 // ---------------------------------------------------------------- inbox
