@@ -252,7 +252,41 @@ if (fixtures) {
     await evaluate(`document.body.textContent.includes('Authenticated as octocat (scopes: notifications, repo)')`),
   );
 }
+// The stored token must never be echoed back into the page: empty input, masked hint only.
+const storedToken = () => evaluate(`browser.storage.local.get('token').then((r) => r.token ?? '')`);
+const savedToken = await storedToken();
+step(
+  'options page does not put the stored token back into the page',
+  await evaluate(`(() => {
+    const input = document.querySelector('input[type="password"]');
+    const hint = document.querySelector('[data-token-hint]');
+    const token = ${JSON.stringify(savedToken)};
+    return token !== '' && input.value === '' && !!hint && !document.documentElement.outerHTML.includes(token);
+  })()`),
+);
+const clickButton = (label) =>
+  evaluate(
+    `([...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)}).click(), true)`,
+  );
+await clickButton('Save & test');
+await wait(300);
+await until(`document.body.textContent.includes('Authenticated as')`, 15_000);
+step(
+  'Save & test with an empty input keeps (and re-tests) the stored token',
+  (await storedToken()) === savedToken && (await evaluate(`document.body.textContent.includes('Authenticated as')`)),
+);
 console.log(`  screenshot: ${await screenshot('options')}`);
+await clickButton('Remove token');
+step(
+  'Remove token clears the token, the hint and the status',
+  (await until(
+    `!document.querySelector('[data-token-hint]') && !document.body.textContent.includes('Authenticated as')`,
+    5000,
+  )) && (await storedToken()) === '',
+);
+// Put it back for the rest of the run.
+await evaluate(`browser.storage.local.set({ token: ${JSON.stringify(savedToken)} })`);
+await wait(300);
 
 // ---------------------------------------------------------------- inbox
 

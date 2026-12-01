@@ -12,6 +12,7 @@
   const TOKEN_URL_REPO = `${TOKEN_BASE}&scopes=notifications,repo`;
 
   let s = $state<Settings>({ ...DEFAULTS });
+  /** Only ever what the user typed: the stored token is never put back into the page. */
   let tokenInput = $state('');
   let tokenStatus = $state<{ text: string; ok?: boolean }>({ text: '' });
   let savedMsg = $state('');
@@ -26,35 +27,67 @@
     checkPerms();
   }
 
+  /**
+   * Enough to recognise the stored token without showing it: its type prefix (`ghp_`, …) and last
+   * 4 characters. Anything too short to be a real GitHub token gets no tail at all.
+   */
+  function maskToken(token: string) {
+    const prefix = /^(?:gh[a-z]_|github_pat_)/.exec(token)?.[0] ?? '';
+    const tail = token.length >= 20 ? token.slice(-4) : '';
+    return `${prefix}…${tail}`;
+  }
+  const tokenHint = $derived(s.token ? maskToken(s.token) : '');
+
+  /** Bumped whenever the status is set from elsewhere, so a slower, older test can't overwrite it. */
+  let testSeq = 0;
   async function testToken(token: string) {
+    const seq = ++testSeq;
     if (!token) {
       tokenStatus = { text: 'No token set.', ok: false };
       return;
     }
     tokenStatus = { text: 'Testing…' };
+    let status: typeof tokenStatus;
     try {
       const { login, scopes } = await new GitHub(token).user();
       if (!scopes.length && token.startsWith('github_pat_')) {
-        tokenStatus = {
+        status = {
           text: `Authenticated as ${login}, but this is a fine-grained token; the notifications API needs a classic one.`,
           ok: false,
         };
-        return;
+      } else {
+        const ok = scopes.includes('notifications') || scopes.includes('repo');
+        status = {
+          text: `✓ Authenticated as ${login} (scopes: ${scopes.join(', ') || 'none'})${ok ? '' : ': missing the "notifications" scope!'}`,
+          ok,
+        };
       }
-      const ok = scopes.includes('notifications') || scopes.includes('repo');
-      tokenStatus = {
-        text: `✓ Authenticated as ${login} (scopes: ${scopes.join(', ') || 'none'})${ok ? '' : ': missing the "notifications" scope!'}`,
-        ok,
-      };
     } catch (e) {
-      tokenStatus = { text: `✗ ${(e as Error).message}`, ok: false };
+      status = { text: `✗ ${(e as Error).message}`, ok: false };
     }
+    if (seq === testSeq) tokenStatus = status;
   }
 
   async function saveToken() {
     const token = tokenInput.trim();
-    await setSettings({ token });
-    testToken(token);
+    if (token) {
+      await setSettings({ token });
+      s.token = token;
+      tokenInput = '';
+    } else {
+      // Nothing typed: never wipe the stored token, test it again. Read it fresh, since another
+      // copy of this page (a tab and about:addons) may have changed it.
+      s.token = (await getSettings()).token;
+    }
+    testToken(s.token);
+  }
+
+  async function removeToken() {
+    testSeq++;
+    await setSettings({ token: '' });
+    s.token = '';
+    tokenInput = '';
+    tokenStatus = { text: '' };
   }
 
   let savedTimer: ReturnType<typeof setTimeout>;
@@ -72,7 +105,6 @@
 
   onMount(async () => {
     s = await getSettings();
-    tokenInput = s.token;
     checkPerms();
     if (s.token) testToken(s.token);
   });
@@ -112,12 +144,19 @@
       </p>
       <a href={TOKEN_URL_REPO} target="_blank" rel="noopener">Create a token with <code>notifications</code> + <code>repo</code> →</a>
     </div>
-    <div class="flex gap-2">
+    {#if s.token}
+      <p class="mb-2 flex flex-wrap items-center gap-2">
+        <span>A token is saved: <code data-token-hint>{tokenHint}</code></span>
+        <button type="button" class="btn btn-sm" onclick={removeToken}>Remove token</button>
+      </p>
+    {/if}
+    <div class="flex flex-wrap gap-2">
       <input
         bind:value={tokenInput}
         type="password"
-        class="field flex-1 font-mono text-[0.875rem]"
-        placeholder="ghp_…"
+        class="field min-w-48 flex-1 font-mono text-[0.875rem]"
+        aria-label={s.token ? 'New GitHub token' : 'GitHub token'}
+        placeholder={s.token ? 'Paste a new token to replace it' : 'ghp_…'}
         autocomplete="off"
         spellcheck="false"
         onkeydown={(e) => e.key === 'Enter' && saveToken()}
