@@ -35,7 +35,8 @@ async function poll() {
   const { token } = await getSettings();
   if (!token) return setBadge('');
   try {
-    setBadge(await new GitHub(token).unreadCount());
+    // No waiting out rate limits here: this is a suspendable event page, and the next alarm retries.
+    setBadge(await new GitHub(token, { retries: 0 }).unreadCount());
   } catch (e) {
     console.warn('poll failed', e);
     if ((e as { status?: number }).status === 401) setBadge('!');

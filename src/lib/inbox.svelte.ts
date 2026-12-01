@@ -156,7 +156,9 @@ class Inbox {
     if (tokenChanged || s.showRead !== prev.showRead || s.workflow !== prev.workflow) {
       this.#epoch++;
       if (tokenChanged) {
-        this.#gh = s.token ? new GitHub(s.token) : null;
+        this.#gh = s.token
+          ? new GitHub(s.token, { onWait: (secs) => this.toast(`GitHub rate limit reached; continuing in ${secs} s`) })
+          : null;
         this.info = {};
         this.#enricher = this.#gh ? new Enricher(this.#gh, this.info) : null;
         this.items = {};
