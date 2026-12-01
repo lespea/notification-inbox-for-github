@@ -426,6 +426,17 @@ if (fake) {
     doneIds.every((id) => !$(`[data-row="${id}"]`) && !(`restored:${id}` in store)) && rows().length === before,
   );
 
+  // Another tab restores a thread (all this tab sees is storage.onChanged), then marks it done.
+  const [other] = doneIds;
+  await storage.set({ [`restored:${other}`]: Date.now() });
+  step(
+    'a thread restored in another tab is listed here too',
+    await until(() => !!$(`[data-row="${other}"]:not([data-unread])`)),
+  );
+  await storage.remove(`restored:${other}`);
+  await wait(50);
+  step('...and leaves when it is marked done there', !$(`[data-row="${other}"]`) && rows().length === before);
+
   // A thread GitHub no longer has by the time of the undo comes back and goes again, with a word why.
   goneId = rows()[0].dataset.row;
   await click($(`[data-row="${goneId}"] button[title^="Done"]`));
