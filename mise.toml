@@ -13,3 +13,6 @@ fnox = "latest"
 
 [settings]
 lockfile = true
+# Use prebuilt Node binaries. Lock entries record this option, so it must be set here (not only in
+# a global config) or `mise install --locked` (CI) can't match the node entry.
+node.compile = false
