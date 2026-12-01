@@ -6,6 +6,7 @@ import { ApiError, GitHub, runPool } from './api';
 import { accessKey, accountKey, activeCredential } from './auth';
 import { Enricher, infoKey } from './enrich';
 import { fetchInbox } from './fetch-inbox';
+import { fetchPeek, type Peek } from './peek';
 import { recorder } from './recorder';
 import { tokenSource } from './session';
 import {
@@ -33,6 +34,14 @@ export type Toast = { id: number; msg: string; kind: 'info' | 'error' };
  */
 export type Undo = { msg: string; done: Thread[]; unsubscribed: Thread[]; gh: GitHub };
 
+/** A thread's peek: on its way, here (null: nothing to show for it; `at`: when it was fetched), or failed. */
+export type PeekState =
+  | { status: 'loading' }
+  | { status: 'ready'; peek: Peek | null; at: number }
+  | { status: 'error'; message: string };
+
+/** A peek older than this is fetched again when shown: checks and reviews move without a notification. */
+const PEEK_FRESH_MS = 60_000;
 /** How long after the last Done / Unsubscribe they can be undone (the toast shows that long). */
 const UNDO_MS = 10_000;
 const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 410);
@@ -50,6 +59,10 @@ class Inbox {
   types = new SvelteSet<string>();
   filterText = $state('');
   focusId = $state<string | null>(null);
+  /** The peek is open: it shows under the focused row, and follows the focus. */
+  peekOpen = $state(false);
+  /** Peeks fetched so far, keyed like `info`. */
+  peeks = $state<Record<string, PeekState>>({});
   truncated = $state(false);
   loading = $state(false);
   lastFetch = $state(0);
@@ -191,6 +204,7 @@ class Inbox {
     if (tokenChanged || accessChanged || s.showRead !== prev.showRead || s.workflow !== prev.workflow) {
       this.#epoch++;
       if (accessChanged && this.#gh) {
+        this.peeks = {};
         this.info = {};
         this.#enricher = new Enricher(this.#gh, this.info);
       }
@@ -202,6 +216,7 @@ class Inbox {
               onWait: (secs) => this.toast(`GitHub rate limit reached; continuing in ${secs} s`),
             })
           : null;
+        this.peeks = {};
         this.info = {};
         this.#enricher = this.#gh ? new Enricher(this.#gh, this.info) : null;
         this.items = {};
@@ -455,6 +470,45 @@ class Inbox {
       .reverse()
       .find((id) => !gone.has(id));
     return after ?? before ?? null;
+  }
+
+  // ------------------------------------------------------------ peek
+
+  /**
+   * Open the peek on a row (the focused one unless given), or close it if it is open there. While
+   * open it stays with the focus, so j/k and Done move it along.
+   */
+  togglePeek(id: string | null = this.focusId) {
+    if (!id || !(id in this.items)) return;
+    if (this.peekOpen && this.focusId === id) {
+      this.peekOpen = false;
+      return;
+    }
+    this.setFocus(id, false);
+    this.peekOpen = true;
+  }
+
+  peekFor(n: Thread): PeekState | undefined {
+    return this.peeks[infoKey(n)];
+  }
+
+  /** Fetch a thread's peek unless a recent one is at hand. One being refreshed stays up meanwhile. */
+  async loadPeek(n: Thread) {
+    const gh = this.#gh;
+    if (!gh) return;
+    const key = infoKey(n);
+    const cur = this.peeks[key];
+    if (cur?.status === 'loading' || (cur?.status === 'ready' && Date.now() - cur.at < PEEK_FRESH_MS)) return;
+    if (cur?.status !== 'ready') this.peeks[key] = { status: 'loading' };
+    let next: PeekState;
+    try {
+      next = { status: 'ready', peek: await fetchPeek(gh, n), at: Date.now() };
+    } catch (e) {
+      console.warn(e);
+      next = { status: 'error', message: (e as Error).message };
+    }
+    // Another account since: its peeks were dropped, and this one isn't theirs.
+    if (gh === this.#gh) this.peeks[key] = next;
   }
 
   // ------------------------------------------------------------ actions

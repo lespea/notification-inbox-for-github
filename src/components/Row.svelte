@@ -1,12 +1,14 @@
 <script lang="ts">
   import BellSlash from '~icons/octicon/bell-slash-16';
   import Check from '~icons/octicon/check-16';
+  import Eye from '~icons/octicon/eye-16';
   import Read from '~icons/octicon/read-16';
   import { activityText } from '../lib/activity';
   import { DIRECT_REASONS, reasonLabel, relTime } from '../lib/format';
   import { inbox } from '../lib/inbox.svelte';
   import type { Thread } from '../lib/types';
   import { subjectNumber } from '../lib/urls';
+  import Peek from './Peek.svelte';
   import TypeIcon from './TypeIcon.svelte';
 
   let { n }: { n: Thread } = $props();
@@ -15,6 +17,7 @@
   const num = $derived(subjectNumber(n));
   const selected = $derived(inbox.selected.has(n.id));
   const focused = $derived(inbox.focusId === n.id);
+  const peeking = $derived(focused && inbox.peekOpen);
   // How big a pull request is matters while it can still be reviewed, not once it is merged or closed.
   const diff = $derived(info.state === 'open' || info.state === 'draft' ? info.diff : undefined);
 
@@ -31,8 +34,8 @@
     if (e.button === 1) inbox.opened(n.id);
   }
 
-  /** Clicks on the row outside its own controls (the title link handles itself). */
-  const onControl = (e: MouseEvent) => (e.target as Element).closest('a, button, input, label');
+  /** Clicks on the row outside its own controls (the title link handles itself) and the peek. */
+  const onControl = (e: MouseEvent) => (e.target as Element).closest('a, button, input, label, [data-peek]');
 
   // Anywhere on the row opens it like the title: click → per settings, Ctrl/⌘/middle-click → background.
   function onRowClick(e: MouseEvent) {
@@ -56,14 +59,17 @@
   data-unread={n.unread || undefined}
   data-selected={selected || undefined}
   data-focused={focused || undefined}
-  class="group/row relative flex cursor-pointer items-center gap-2.5 border-t border-line py-1.5 pr-2.5 pl-5 first:border-t-0 hover:bg-hover
+  class="group/row cursor-pointer border-t border-line py-1.5 pr-2.5 pl-5 first:border-t-0 hover:bg-hover
     {selected ? 'bg-sel hover:bg-sel' : ''} {focused ? 'bg-hover shadow-[inset_3px_0_0_var(--gh-accent)]' : ''}"
   onclick={onRowClick}
   onauxclick={onRowAux}
   onmousedown={onRowMouseDown}
 >
+  <!-- The row proper; the peek opens below it, inside the same <li>. -->
+  <div class="relative flex items-center gap-2.5">
   {#if n.unread}
-    <span class="absolute top-1/2 left-2 size-1.5 -translate-y-1/2 rounded-full bg-accent" aria-label="unread"></span>
+    <!-- In the <li>'s left padding (pl-5), 8px from its edge. -->
+    <span class="absolute top-1/2 -left-3 size-1.5 -translate-y-1/2 rounded-full bg-accent" aria-label="unread"></span>
   {/if}
   <input
     type="checkbox"
@@ -113,6 +119,15 @@
     {relTime(n.updated_at, inbox.now)}
   </time>
   <div class="flex gap-0.5 opacity-0 group-hover/row:opacity-100 max-md:opacity-100 {focused ? 'opacity-100' : ''}">
+    <button
+      type="button"
+      class="icon-btn {peeking ? 'text-accent' : ''}"
+      title="Peek (p)"
+      aria-pressed={peeking}
+      onclick={() => inbox.togglePeek(n.id)}
+    >
+      <Eye class="size-4" />
+    </button>
     {#if !inbox.doneMode}
       <button type="button" class="icon-btn" title="Mark read (r)" disabled={!n.unread} onclick={() => inbox.markRead([n.id])}>
         <Read class="size-4" />
@@ -125,4 +140,6 @@
       <BellSlash class="size-4" />
     </button>
   </div>
+  </div>
+  {#if peeking}<Peek {n} />{/if}
 </li>

@@ -27,6 +27,7 @@
     [['J', 'K'], 'Next / previous repo'],
     [['Enter'], 'Open (new tab)'],
     [['o'], 'Open in background tab'],
+    [['p'], 'Peek: what was said last, labels, checks (stays with the focused row)'],
     [['x'], 'Select / deselect'],
     [['*'], 'Select all visible / none'],
     [['r'], 'Mark read (selection or focused)'],
@@ -40,7 +41,7 @@
     [['/'], 'Filter (search in the history)'],
     [['h'], 'History / back to the inbox'],
     [['.'], 'Refresh'],
-    [['Esc'], 'Clear selection / leave filter'],
+    [['Esc'], 'Close the peek / clear selection / leave filter'],
   ];
   const READ_ONLY = new Set(['r', 'R']);
   const KEYS = $derived(inbox.doneMode ? ALL_KEYS.filter(([k]) => !READ_ONLY.has(k[0])) : ALL_KEYS);

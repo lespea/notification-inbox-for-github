@@ -7,7 +7,7 @@
 //   default         12 threads in 3 repos (10 unread): issues, PRs and discussions in every state, a
 //                   release, a repo above the per-repo cap, and read threads. Issues and PRs have a
 //                   timeline (comments, reviews, pushes, state changes), one of them by a deleted
-//                   account.
+//                   account; and what the peek asks for: opening posts, labels, checks, reviews.
 //   no-discussions  the same minus discussions, so no batch needs the Discussion GraphQL fragment
 //                   (an unused fragment makes GitHub reject the whole query).
 //
@@ -71,6 +71,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     }
     return { __typename: type, actor: who, createdAt: at };
   };
+  const post = ({ by, ago, text }) => ({ author: by ? { login: by } : null, createdAt: iso(ago), bodyText: text });
   const add = (
     full,
     ownerId,
@@ -86,6 +87,14 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
       events = [],
       // Pull requests: lines added, lines removed, files changed.
       diff = [1, 1, 1],
+      // What the peek asks for. `body`: the opening post. `labels`: [name, color]. `checks`: the
+      // last commit's rollup state, `review`: the review decision (pull requests). `replies`: a
+      // discussion's comments, oldest first, as { by, ago, text, replies: [the same] }.
+      body = '',
+      labels = [],
+      checks = null,
+      review = null,
+      replies = [],
     },
   ) => {
     const r = repo(full, ownerId);
@@ -107,7 +116,14 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
       subscription_url: `${API}/notifications/threads/${id}/subscription`,
     });
     const htmlKind = { issues: 'issues', pulls: 'pull', discussions: 'discussions' }[kind];
-    const base = { url: `https://github.com/${full}/${htmlKind}/${number}`, author: { login: `user${number}` } };
+    const base = {
+      url: `https://github.com/${full}/${htmlKind}/${number}`,
+      author: { login: `user${number}` },
+      bodyText: body,
+      createdAt: iso(ago + 600 * MIN),
+      labels: { nodes: labels.map(([name, color]) => ({ name, color })) },
+      comments: { totalCount: events.filter((e) => e.type === 'IssueComment').length },
+    };
     // Oldest first, as given. `last` is what `last:timelineItems(last:1, …)` selects.
     const last = { nodes: events.slice(-1).map(timelineItem) };
     timelines[`${full}#${number}`] = events.map((e) => iso(e.ago));
@@ -129,11 +145,21 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
         additions: diff[0],
         deletions: diff[1],
         changedFiles: diff[2],
+        reviewDecision: review,
+        commits: { nodes: [{ commit: { statusCheckRollup: checks && { state: checks } } }] },
       };
     } else if (type === 'Discussion') {
       nodes[`${full}#${number}`] = {
         __typename: 'Discussion',
         ...base,
+        // As `comments(last:1){… replies(last:1)}` selects: the last comment with its last reply.
+        comments: {
+          totalCount: replies.length,
+          nodes: replies.slice(-1).map((c) => ({
+            ...post(c),
+            replies: { nodes: (c.replies ?? []).slice(-1).map(post) },
+          })),
+        },
         closed: state === 'closed',
         isAnswered: state === 'answered',
       };
@@ -149,6 +175,12 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     state: 'open',
     reason: 'mention',
     ago: 5 * MIN,
+    body: 'Starting with an empty config.toml panics.',
+    // GitHub sends six hex digits; anything else must not end up in a style.
+    labels: [
+      ['bug', 'd73a4a'],
+      ['needs repro', 'red;background:url(https://evil.example)'],
+    ],
     events: [
       {
         type: 'IssueComment',
@@ -168,10 +200,13 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     // Read after bob's comment; the push and the review are new.
     readAgo: 30 * MIN,
     diff: [1204, 8, 4],
+    checks: 'SUCCESS',
+    review: 'APPROVED',
+    labels: [['enhancement', 'a2eeef']],
     events: [
       { type: 'IssueComment', by: 'bob', ago: 50 * MIN, text: 'Could you add a test?' },
       { type: 'PullRequestCommit', by: 'user102', ago: 25 * MIN, text: 'Add a test for the retry budget' },
-      { type: 'PullRequestReview', by: 'carol', ago: 20 * MIN, state: 'APPROVED' },
+      { type: 'PullRequestReview', by: 'carol', ago: 20 * MIN, state: 'APPROVED', text: 'Looks good to me.' },
     ],
   });
   rocket({
@@ -196,6 +231,8 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     reason: 'author',
     ago: 120 * MIN,
     diff: [640, 212, 18],
+    checks: 'FAILURE',
+    review: 'CHANGES_REQUESTED',
     events: [
       {
         type: 'PullRequestReview',
@@ -236,6 +273,16 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
       title: 'How do I configure a proxy?',
       state: 'open',
       ago: 30 * MIN,
+      body: 'I am behind a corporate proxy and every request times out.',
+      replies: [
+        { by: 'gina', ago: 90 * MIN, text: 'Which version?' },
+        {
+          by: 'gina',
+          ago: 40 * MIN,
+          text: 'Set HTTPS_PROXY.',
+          replies: [{ by: 'user12', ago: 30 * MIN, text: 'That worked, thanks!' }],
+        },
+      ],
     });
     add('acme/docs', 9919, {
       type: 'Discussion',
@@ -243,6 +290,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
       title: 'Roadmap for 2027',
       state: 'answered',
       ago: 240 * MIN,
+      body: 'What we plan to ship next year.',
     });
   }
   add('acme/docs', 9919, { type: 'Release', number: 5551, title: 'v2.0.0', ago: 360 * MIN });
@@ -547,6 +595,8 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
         id: Number(m[2]),
         html_url: `https://github.com/${m[1]}/releases/tag/v2.0.0`,
         author: { login: 'releasebot' },
+        published_at: iso(360 * MIN),
+        body: '## Highlights\r\n\r\n- Faster startup\r\n- A plugin system',
       });
     }
     return json({ message: `fake GitHub: no route for ${method} ${path}` }, 404);

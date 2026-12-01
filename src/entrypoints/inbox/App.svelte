@@ -67,12 +67,17 @@
     A: () => inbox.markAllDone(),
     m: () => inbox.unsubscribe(inbox.targets()),
     u: () => inbox.undo(),
+    p: () => inbox.togglePeek(),
     z: focusedGroup((r) => inbox.toggleCollapse(r)),
     Z: () => inbox.collapsed.clear(),
     '/': () => filterEl?.focus(),
     '.': () => inbox.load(true),
     '?': () => help.open(),
-    Escape: () => inbox.selected.clear(),
+    // The peek first: a second Esc then clears the selection.
+    Escape: () => {
+      if (inbox.peekOpen) inbox.peekOpen = false;
+      else inbox.selected.clear();
+    },
     h: toggleHistory,
   };
 

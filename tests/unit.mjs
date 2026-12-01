@@ -1,5 +1,5 @@
-// Unit tests for the API client, sign-in and credential logic, URL helpers and the reading of a
-// thread's timeline: `just unit`. No
+// Unit tests for the API client, sign-in and credential logic, URL helpers, the reading of a
+// thread's timeline and the peek: `just unit`. No
 // dependencies and no network.
 //
 // The TypeScript sources are imported as they are: Node strips the types. That only works for
@@ -33,6 +33,7 @@ import {
   requestDeviceCode,
   signInErrorText,
 } from '../src/lib/oauth.ts';
+import { clip, fetchPeek, peekQuery } from '../src/lib/peek.ts';
 import { avatarUrl, githubUrl, repoUrl, subjectHtmlUrl } from '../src/lib/urls.ts';
 import { createFakeGitHub } from './fake-github.mjs';
 
@@ -1162,4 +1163,117 @@ test('newSince() counts from an ISO time only (it becomes query text)', () => {
   ]) {
     assert.equal(newSince(true, since), '', String(since));
   }
+});
+
+// ---------------------------------------------------------------- peek
+
+/** fetchPeek() for the fake GitHub's thread with this title; also the requests it took. */
+async function peekOf(title, scenario) {
+  const fake = createFakeGitHub({ scenario });
+  const requests = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    requests.push(`${opts.method ?? 'GET'} ${new URL(url).pathname}`);
+    const r = fake.handle(opts.method ?? 'GET', String(url), opts.body ?? null, opts.headers);
+    return new Response(r.body, { status: r.status, headers: r.headers });
+  };
+  const thread = fake.threads.find((t) => t.subject.title === title);
+  return { peek: await fetchPeek(new GitHub(TOKEN), thread), requests, thread };
+}
+
+test('fetchPeek(): an issue shows the latest comment and its labels', async () => {
+  const { peek, requests } = await peekOf('Crash on startup with an empty config');
+  assert.deepEqual(requests, ['POST /graphql'], 'one request');
+  assert.equal(peek.latest.actor, 'alice');
+  assert.equal(peek.latest.verb, 'commented');
+  assert.equal(
+    peek.latest.text,
+    'I can reproduce this on 2.3.1 with an empty config.toml.\n\nThe panic comes from the loader.',
+  );
+  assert.equal(peek.comments, 1);
+  // A colour is six hex digits or it is dropped: it ends up in a style.
+  assert.deepEqual(peek.labels, [
+    { name: 'bug', color: 'd73a4a' },
+    { name: 'needs repro', color: undefined },
+  ]);
+  assert.equal(peek.checks, undefined);
+  assert.equal(peek.diff, undefined);
+});
+
+test('fetchPeek(): pull requests add checks, review and size while open', async () => {
+  let { peek } = await peekOf('Add retry with exponential backoff');
+  assert.deepEqual(
+    { ...peek.latest, at: undefined },
+    { actor: 'carol', verb: 'approved', at: undefined, text: 'Looks good to me.' },
+  );
+  assert.equal(peek.checks, 'passing');
+  assert.equal(peek.review, 'approved');
+  assert.deepEqual(peek.diff, { additions: 1204, deletions: 8, files: 4 });
+  // A draft is open too.
+  ({ peek } = await peekOf('Experimental async runtime'));
+  assert.equal(peek.checks, 'failing');
+  assert.equal(peek.review, 'changes requested');
+  assert.equal(peek.latest.text, 'This blocks the executor.');
+  // Merged: nobody is waiting on its checks any more. Its last word is the merge, with nothing to read.
+  ({ peek } = await peekOf('Bump tokio to 1.48'));
+  assert.equal(peek.latest.verb, 'merged');
+  assert.equal(peek.latest.text, undefined);
+  assert.equal(peek.checks, undefined);
+  assert.equal(peek.review, undefined);
+  assert.deepEqual(peek.diff, { additions: 3, deletions: 3, files: 1 });
+});
+
+test('fetchPeek(): a thread nothing has happened on shows its opening post', async () => {
+  const { peek, thread } = await peekOf('Roadmap for 2027');
+  assert.deepEqual(
+    { ...peek.latest, at: undefined },
+    { actor: 'user11', verb: 'opened this', at: undefined, text: 'What we plan to ship next year.' },
+  );
+  assert.ok(Date.parse(peek.latest.at) < Date.parse(thread.updated_at));
+});
+
+test('fetchPeek(): a discussion shows the last comment, or the last reply to it', async () => {
+  const { peek } = await peekOf('How do I configure a proxy?');
+  assert.equal(peek.latest.actor, 'user12');
+  assert.equal(peek.latest.verb, 'replied');
+  assert.equal(peek.latest.text, 'That worked, thanks!');
+  assert.equal(peek.comments, 2);
+  // A discussion has no timeline, so its query declares no variables (GraphQL rejects unused ones).
+  const q = peekQuery({ owner: 'acme', name: 'docs', kind: 'discussions', number: 12 });
+  assert.ok(q.query.startsWith('query{') && q.variables === undefined);
+  assert.ok(peekQuery({ owner: 'acme', name: 'docs', kind: 'issues', number: 1 }).query.startsWith('query($it:'));
+});
+
+test('fetchPeek(): a release shows its notes; a kind with nothing behind it shows nothing', async () => {
+  const { peek, requests } = await peekOf('v2.0.0');
+  assert.deepEqual(requests, ['GET /repos/acme/docs/releases/5551']);
+  assert.equal(peek.latest.actor, 'releasebot');
+  assert.equal(peek.latest.verb, 'published this');
+  assert.equal(peek.latest.text, '## Highlights\n\n- Faster startup\n- A plugin system');
+  assert.deepEqual(peek.labels, []);
+
+  calls = [];
+  const ci = { subject: { type: 'CheckSuite', title: 'CI failed', url: null } };
+  assert.equal(await fetchPeek(new GitHub(TOKEN), ci), null);
+  // Not on api.github.com: refused, like every URL taken from response data.
+  const hostile = { subject: { type: 'Release', title: 'v1', url: 'https://evil.example/releases/1' } };
+  await assert.rejects(fetchPeek(new GitHub(TOKEN), hostile), (e) => e instanceof ApiError && e.status === 0);
+});
+
+test('fetchPeek(): no node (a repository this sign-in cannot read) is nothing to show; a failed query throws', async () => {
+  const issue = { subject: { type: 'Issue', title: 'x', url: `${API}/repos/acme/secret/issues/1` } };
+  replies.push(json({ data: { r0: null }, errors: [{ message: 'Could not resolve to a Repository' }] }));
+  assert.equal(await fetchPeek(new GitHub(TOKEN), issue), null);
+  replies.push(json({ errors: [{ message: 'Something went wrong' }] }));
+  await assert.rejects(fetchPeek(new GitHub(TOKEN), issue), /GraphQL: Something went wrong/);
+  // The repository's names are quoted into the query text.
+  const q = peekQuery({ owner: 'ac"me', name: 'ro\\cket', kind: 'issues', number: 1 }).query;
+  assert.ok(q.includes('repository(owner:"ac\\"me",name:"ro\\\\cket")'), q);
+});
+
+test('clip() tidies and bounds the text shown', () => {
+  assert.equal(clip('  a\r\n\r\n\r\n\r\nb  '), 'a\n\nb');
+  for (const nothing of [null, undefined, '', ' \n ']) assert.equal(clip(nothing), undefined);
+  const long = clip('x'.repeat(5000));
+  assert.ok(long.length === 1201 && long.endsWith('…'));
+  assert.equal(clip('x'.repeat(1200)), 'x'.repeat(1200));
 });

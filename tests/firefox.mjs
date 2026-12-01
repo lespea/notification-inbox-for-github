@@ -510,6 +510,51 @@ step(
 await key('k');
 await evaluate(`(document.activeElement.blur(), true)`);
 
+// The peek in a real browser: under the focused row, with label colours set through the CSSOM (the
+// pages' Content-Security-Policy allows no inline style attributes).
+const peekReady = `document.querySelector('[data-peek]')?.dataset.peekStatus === 'ready'`;
+await key('p');
+step('p opens the peek', await until(peekReady, 15_000));
+if (fixtures) {
+  const peek = JSON.parse(
+    await evaluate(`JSON.stringify((() => {
+      const peek = document.querySelector('[data-peek]');
+      const row = peek.closest('[data-row]');
+      const dot = peek.querySelector('[data-peek-label] > span');
+      return {
+        focused: row === document.querySelector('[data-row][data-focused]'),
+        text: peek.querySelector('[data-peek-text]')?.textContent ?? '',
+        dot: dot ? getComputedStyle(dot).backgroundColor : '',
+        below: peek.getBoundingClientRect().top >= row.querySelector('a').getBoundingClientRect().bottom,
+        inView: peek.getBoundingClientRect().bottom <= innerHeight,
+      };
+    })())`),
+  );
+  step(
+    'peek: the latest comment, under the focused row and in view',
+    peek.focused && peek.below && peek.inView && peek.text.includes('I can reproduce'),
+    JSON.stringify(peek),
+  );
+  step('peek: a label has its colour (no inline style attribute needed)', peek.dot === 'rgb(215, 58, 74)', peek.dot);
+  console.log(`  screenshot: ${await screenshot('peek')}`);
+  await key('j');
+  step(
+    'the peek moves with the focus',
+    await until(
+      `document.querySelector('[data-peek]')?.closest('[data-row]') === document.querySelectorAll('[data-row]')[1] && ${peekReady}`,
+      15_000,
+    ),
+  );
+  step(
+    'peek on a pull request shows its checks',
+    await evaluate(`document.querySelector('[data-peek-checks]')?.textContent.trim() === 'Checks passing'`),
+  );
+  console.log(`  screenshot: ${await screenshot('peek-pr')}`);
+  await key('k');
+}
+await key('Escape');
+step('Esc closes the peek', await evaluate(`!document.querySelector('[data-peek]')`));
+
 if (workflow === 'done') {
   step(
     'done mode: no mark-read controls',

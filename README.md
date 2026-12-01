@@ -30,11 +30,16 @@ A replacement for `github.com/notifications` built on the GitHub API:
   what last ("alice commented", "carol approved", "bob merged") and how much is new since you last
   opened the thread ("3 new"), and the size of an open pull request (`+120 −8`), all from one
   batched GraphQL query. Unread items link straight to the latest comment.
+- **Peek** (`p`, or the eye on a row): the latest comment or review in a few lines, labels, and for
+  an open pull request its checks, review decision and size, without leaving the inbox. It stays
+  with the focused row, so `p` then `j`/`k`/`e` reads through the list. Fetched when you ask (one
+  request), so it is current.
 - Click anywhere on a row to open it (new tab, or background per settings); Ctrl/⌘-click or
   middle-click opens it in the background.
 - Filter chips (reason, type) and a text filter (title, repo, `#123`).
-- Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background), `x`, `*`, `r`, `R`, `e`, `E`, `A`
-  (done for everything listed), `m`, `u` (undo), `h` (history), `z`/`Z`, `/`, `.`, `?`.
+- Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background), `p` (peek), `x`, `*`, `r`, `R`,
+  `e`, `E`, `A` (done for everything listed), `m`, `u` (undo), `h` (history), `z`/`Z`, `/`, `.`,
+  `?`.
 - Toolbar badge with the unread count, polled every 2 min (configurable).
 - `github.com/notifications`, the bell and `g n` all redirect to the inbox. Use
   `github.com/notifications?native=1` for GitHub's own page (stays native for that tab; `?native=0`

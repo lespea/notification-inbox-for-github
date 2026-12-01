@@ -269,6 +269,62 @@ await press('j');
 step('j moves focus to the next row', rows().length < 2 || $('[data-focused]') === rows()[1]);
 await press('k');
 
+// The peek: p opens it under the focused row, it stays with the focus, Esc closes it.
+{
+  const peek = () => $('[data-peek]');
+  const part = (name) => peek()?.querySelector(`[data-peek-${name}]`)?.textContent.replace(/\s+/g, ' ').trim() ?? null;
+  const settled = () => until(() => peek() && peek().dataset.peekStatus !== 'loading', 15_000);
+  const requests = apiAuth.length;
+  await press('p');
+  step(
+    'p opens the peek under the focused row',
+    $$('[data-peek]').length === 1 && peek().closest('[data-row]') === $('[data-focused]'),
+  );
+  step('the peek loads', (await settled()) && peek().dataset.peekStatus === 'ready', peek()?.textContent.trim());
+  step('...with one request', apiAuth.length === requests + 1, `${apiAuth.length - requests}`);
+  if (exp) {
+    step('peek: who said what last', /^alice commented · \d+m$/.test(part('latest')), part('latest'));
+    step('...and what they said', peek().querySelector('[data-peek-text]').textContent.includes('I can reproduce'));
+    const labels = [...peek().querySelectorAll('[data-peek-label]')];
+    step('...and its labels', labels.map((l) => l.textContent.trim()).join() === 'bug,needs repro');
+    const colors = labels.map((l) => l.firstElementChild.style.backgroundColor);
+    step(
+      'a label colour is used only if it is six hex digits',
+      /d73a4a|215, 58, 74/.test(colors[0]) && colors[1] === '' && !labels[1].outerHTML.includes('evil'),
+      colors.join(' | '),
+    );
+    await press('j');
+    step('the peek moves with the focus', $$('[data-peek]').length === 1 && peek().closest('[data-row]') === rows()[1]);
+    await settled();
+    step(
+      'peek on an open pull request: checks and review',
+      part('checks') === 'Checks passing' && part('review') === 'Approved',
+    );
+    step('...its size', /^\+1.?204 −8 in 4 files$/.test(part('diff')), part('diff'));
+    step(
+      '...what the review said',
+      part('latest').startsWith('carol approved') && part('text') === 'Looks good to me.',
+    );
+    const before = apiAuth.length;
+    await press('k');
+    step('a peek seen a moment ago is shown at once', peek().dataset.peekStatus === 'ready');
+    await wait(300);
+    step('...without asking again', apiAuth.length === before);
+  }
+  const opened = mutations.length;
+  await click(peek());
+  step('a click inside the peek does not open the thread', mutations.length === opened);
+  await press('x');
+  await press('Escape');
+  step('Esc closes the peek first', !peek() && $$('[data-row][data-selected]').length === 1);
+  await press('Escape');
+  step('...and the selection next', $$('[data-row][data-selected]').length === 0);
+  await click($('[data-focused] button[title^="Peek"]'));
+  step("a row's Peek button opens it too", !!peek() && mutations.length === opened);
+  await press('p');
+  step('p closes it again', !peek());
+}
+
 if (workflow === 'done') {
   step('done mode: no mark-read controls', !$('button[title^="Mark read"], button[title*="repo read"]'));
   const unreadBefore = $$('[data-row][data-unread]').length;
