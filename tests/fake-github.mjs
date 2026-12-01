@@ -10,7 +10,8 @@
 //                   (an unused fragment makes GitHub reject the whole query).
 //
 // Like GitHub it is stateful: done (DELETE) removes a thread, mark-read flips `unread`, and every
-// mutating call is recorded in `mutations`.
+// mutating call is recorded in `mutations`. Thread GETs carry an ETag and answer 304 to a matching
+// If-None-Match; pass the request headers as handle()'s fourth argument.
 
 export function createFakeGitHub({ now = Date.now(), scenario = 'default' } = {}) {
   const API = 'https://api.github.com';
@@ -206,7 +207,13 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default' } = {}
     return json({ data });
   }
 
-  function handle(method, url, body) {
+  /** A request header; `headers` is a plain object (fetch) or WebDriver BiDi's [{ name, value: { value } }]. */
+  const header = (headers, name) => {
+    const list = Array.isArray(headers) ? headers.map((h) => [h.name, h.value?.value]) : Object.entries(headers ?? {});
+    return list.find(([k]) => k.toLowerCase() === name)?.[1];
+  };
+
+  function handle(method, url, body, headers) {
     const u = new URL(url);
     const path = u.pathname;
     if (method !== 'GET' && path !== '/graphql') {
@@ -222,7 +229,12 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default' } = {}
     if (m) {
       const t = threads.find((x) => x.id === m[1]);
       if (!t) return json({ message: 'Not Found' }, 404);
-      if (method === 'GET') return json(t);
+      if (method === 'GET') {
+        // Conditional requests: the ETag changes whenever the thread does.
+        const etag = `W/"${t.id}-${t.unread}-${t.updated_at}"`;
+        if (header(headers, 'if-none-match') === etag) return { status: 304, headers: { ETag: etag }, body: null };
+        return json(t, 200, { ETag: etag });
+      }
       if (method === 'PATCH') {
         t.unread = false;
         t.last_read_at = new Date().toISOString();

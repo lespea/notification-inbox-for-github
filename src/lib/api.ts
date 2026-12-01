@@ -86,6 +86,8 @@ export class GitHub {
   readonly #onWait: ((seconds: number) => void) | undefined;
   /** Rate-limit pause: no request of this client is sent before this time (epoch ms). */
   #pausedUntil = 0;
+  /** getThread()'s cache, by thread id. Per client, so a new token starts with an empty one. */
+  readonly #threads = new Map<string, { etag: string; json: string }>();
 
   constructor(token: string, options: GitHubOptions = {}) {
     this.#token = token;
@@ -118,8 +120,11 @@ export class GitHub {
    * Rate limits (429, or 403 with Retry-After or no requests remaining): if GitHub asks for a wait
    * of at most MAX_WAIT seconds, every request of this client pauses that long and this one is
    * retried, up to `retries` times. Otherwise it fails with an ApiError saying when the limit resets.
+   *
+   * Any status but 2xx throws an ApiError, except a 304 answering a conditional request (an
+   * If-None-Match in `headers`), which is returned for the caller to use its cached copy.
    */
-  async req(method: string, path: string, body?: unknown): Promise<Response> {
+  async req(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<Response> {
     const url = apiUrl(path);
     const what = `${method} ${url.pathname}${url.search}`;
     for (let attempt = 0; ; attempt++) {
@@ -136,6 +141,7 @@ export class GitHub {
           Authorization: `Bearer ${this.#token}`,
           'X-GitHub-Api-Version': '2022-11-28',
           ...(body ? { 'Content-Type': 'application/json' } : {}),
+          ...headers,
         },
         body: body ? JSON.stringify(body) : undefined,
       });
@@ -156,6 +162,7 @@ export class GitHub {
         this.#pause(wait);
         continue;
       }
+      if (res.status === 304 && headers?.['If-None-Match']) return res;
       if (!res.ok) {
         let msg = res.statusText;
         try {
@@ -202,8 +209,33 @@ export class GitHub {
     return ((await res.json()) as unknown[]).length;
   }
 
-  getThread(threadId: string): Promise<Thread> {
-    return this.getJson<Thread>(`/notifications/threads/${threadId}`);
+  /**
+   * One thread, as a conditional request: the client remembers each thread's ETag and body, and
+   * GitHub answers 304 (which doesn't count against the rate limit) while it hasn't changed. The
+   * done workflow asks for every opened thread on every refresh, so this is most of its requests.
+   * Each call returns a fresh object; callers mutate threads and put them in reactive state.
+   */
+  async getThread(threadId: string): Promise<Thread> {
+    const cached = this.#threads.get(threadId);
+    let res: Response;
+    try {
+      res = await this.req(
+        'GET',
+        `/notifications/threads/${threadId}`,
+        undefined,
+        cached && { 'If-None-Match': cached.etag },
+      );
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 410)) this.#threads.delete(threadId);
+      throw e;
+    }
+    if (res.status === 304 && cached) return JSON.parse(cached.json) as Thread;
+    const json = await res.text();
+    const thread = JSON.parse(json) as Thread;
+    const etag = res.headers.get('ETag');
+    if (etag) this.#threads.set(threadId, { etag, json });
+    else this.#threads.delete(threadId);
+    return thread;
   }
 
   markRead(threadId: string) {
@@ -211,6 +243,7 @@ export class GitHub {
   }
 
   markDone(threadId: string) {
+    this.#threads.delete(threadId);
     return this.req('DELETE', `/notifications/threads/${threadId}`);
   }
 

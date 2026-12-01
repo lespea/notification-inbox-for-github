@@ -153,7 +153,7 @@ handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
   if (!isBlocked) return;
   if (netFake) {
     const body = request.method === 'GET' ? null : await requestBody(request.request);
-    const r = netFake.handle(request.method, request.url, body);
+    const r = netFake.handle(request.method, request.url, body, request.headers);
     await send('network.provideResponse', {
       request: request.request,
       statusCode: r.status,

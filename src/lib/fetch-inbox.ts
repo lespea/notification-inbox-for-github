@@ -22,7 +22,9 @@ export async function fetchInbox(
   }
 
   // Done workflow: unread threads, plus threads opened from the inbox and not marked done yet
-  // (GitHub marked those read when they were opened, so they're not in the unread list).
+  // (GitHub marked those read when they were opened, so they're not in the unread list). That is
+  // one request per opened thread on every refresh; getThread() makes them conditional, so the
+  // unchanged ones come back 304 from the client's cache and don't use up the rate limit.
   const { items, truncated } = await gh.listNotifications({ all: false, maxPages: 40 });
   const have = new Set(items.map((n) => n.id));
   const missing = Object.keys(opened).filter((id) => !have.has(id));

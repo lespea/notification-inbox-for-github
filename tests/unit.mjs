@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { ApiError, GitHub } from '../src/lib/api.ts';
+import { createFakeGitHub } from './fake-github.mjs';
 
 const API = 'https://api.github.com';
 const TOKEN = 'unit-test-token';
@@ -272,4 +273,108 @@ test('new GitHub(token) retries rate limits by default', async (t) => {
   await settle();
   t.mock.timers.tick(3000);
   assert.equal((await user).login, 'octocat');
+});
+
+// ---------------------------------------------------------------- conditional thread requests
+
+const thread = (extra = {}) => ({ id: '7', unread: true, subject: { title: 'Crash on startup' }, ...extra });
+const sentEtags = () => calls.map((c) => c.headers['If-None-Match']);
+
+test('getThread() revalidates with If-None-Match and answers a 304 with a fresh copy', async () => {
+  replies.push(json(thread(), 200, { ETag: 'W/"v1"' }), json(null, 304, { ETag: 'W/"v1"' }), json(null, 304));
+  const gh = new GitHub(TOKEN);
+  const first = await gh.getThread('7');
+  assert.deepEqual(first, thread());
+  first.unread = false; // callers change the objects they get
+  first.subject.title = 'changed';
+  const second = await gh.getThread('7');
+  const third = await gh.getThread('7');
+  assert.deepEqual(sentEtags(), [undefined, 'W/"v1"', 'W/"v1"']);
+  assert.deepEqual(second, thread(), 'the cached copy is what GitHub sent, not what the caller made of it');
+  assert.deepEqual(third, thread());
+  assert.notEqual(second, first);
+  assert.notEqual(third, second);
+  assert.notEqual(third.subject, second.subject);
+});
+
+test('getThread() replaces the cached copy when the thread changed', async () => {
+  replies.push(
+    json(thread(), 200, { ETag: 'W/"v1"' }),
+    json(thread({ unread: false }), 200, { ETag: 'W/"v2"' }),
+    json(null, 304),
+  );
+  const gh = new GitHub(TOKEN);
+  await gh.getThread('7');
+  assert.equal((await gh.getThread('7')).unread, false);
+  assert.equal((await gh.getThread('7')).unread, false);
+  assert.deepEqual(sentEtags(), [undefined, 'W/"v1"', 'W/"v2"']);
+});
+
+test('markDone() forgets the cached thread', async () => {
+  replies.push(json(thread(), 200, { ETag: 'W/"v1"' }), json(null, 204), json(thread(), 200, { ETag: 'W/"v1"' }));
+  const gh = new GitHub(TOKEN);
+  await gh.getThread('7');
+  await gh.markDone('7');
+  await gh.getThread('7');
+  assert.deepEqual(sentEtags(), [undefined, undefined, undefined]);
+});
+
+for (const status of [404, 410]) {
+  test(`a ${status} forgets the cached thread`, async () => {
+    replies.push(
+      json(thread(), 200, { ETag: 'W/"v1"' }),
+      json({ message: 'Gone' }, status),
+      json(thread(), 200, { ETag: 'W/"v3"' }),
+    );
+    const gh = new GitHub(TOKEN);
+    await gh.getThread('7');
+    await assert.rejects(gh.getThread('7'), (e) => e instanceof ApiError && e.status === status);
+    await gh.getThread('7');
+    assert.deepEqual(sentEtags(), [undefined, 'W/"v1"', undefined]);
+  });
+}
+
+test('the thread cache is per thread and per client, and needs an ETag', async () => {
+  replies.push(
+    json(thread(), 200, { ETag: 'W/"v1"' }),
+    json(thread({ id: '8' })),
+    json(thread({ id: '8' })),
+    json(thread()),
+  );
+  const gh = new GitHub(TOKEN);
+  await gh.getThread('7');
+  await gh.getThread('8'); // answered without an ETag: not cached
+  await gh.getThread('8');
+  await new GitHub(TOKEN).getThread('7');
+  assert.deepEqual(sentEtags(), [undefined, undefined, undefined, undefined]);
+});
+
+test('a 304 to an unconditional request is still an error', async () => {
+  replies.push(json(null, 304));
+  await assert.rejects(new GitHub(TOKEN).user(), (e) => e instanceof ApiError && e.status === 304);
+});
+
+test('getThread() against the fake GitHub: 304 until the thread changes', async () => {
+  const fake = createFakeGitHub();
+  const statuses = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    const r = fake.handle(opts.method ?? 'GET', String(url), opts.body ?? null, opts.headers);
+    statuses.push(r.status);
+    return new Response(r.body, { status: r.status, headers: r.headers });
+  };
+  const gh = new GitHub(TOKEN);
+  const id = fake.threads.find((t) => t.unread).id;
+  const first = await gh.getThread(id);
+  const second = await gh.getThread(id);
+  assert.deepEqual(statuses, [200, 304]);
+  assert.deepEqual(second, first);
+  assert.notEqual(second, first);
+  await gh.markRead(id);
+  assert.equal((await gh.getThread(id)).unread, false);
+  assert.equal((await gh.getThread(id)).unread, false);
+  assert.deepEqual(statuses, [200, 304, 205, 200, 304]);
+  // WebDriver BiDi's header format (tests/firefox.mjs) works too.
+  const etag = fake.handle('GET', `${API}/notifications/threads/${id}`, null).headers.ETag;
+  const bidi = [{ name: 'If-None-Match', value: { type: 'string', value: etag } }];
+  assert.equal(fake.handle('GET', `${API}/notifications/threads/${id}`, null, bidi).status, 304);
 });

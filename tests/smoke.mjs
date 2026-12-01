@@ -39,7 +39,7 @@ globalThis.fetch = async (url, opts = {}) => {
   if (!read)
     mutations.push(`${method} ${String(url).replace('https://api.github.com', '')}${opts.body ? ` ${opts.body}` : ''}`);
   if (fake) {
-    const r = fake.handle(method, String(url), opts.body ?? null);
+    const r = fake.handle(method, String(url), opts.body ?? null, opts.headers);
     return new Response(r.body, { status: r.status, headers: r.headers });
   }
   return read ? realFetch(url, opts) : new Response(null, { status: 205 });
