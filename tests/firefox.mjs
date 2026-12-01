@@ -146,27 +146,13 @@ handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
 // options page on first install (no token yet), so attach to that tab and move between extension
 // pages with same-origin navigations from inside it.
 const allContexts = async () => (await send('browsingContext.getTree')).contexts;
-// A dev build seeded with a token skips that, so go in through the github.com redirect instead.
+// A dev build already has a (seeded) token, so it opens the inbox instead.
 const entry = devBuild ? 'inbox.html' : 'options.html';
-if (devBuild) {
-  const first = (await allContexts())[0].context;
-  // Logged out, GitHub answers /notifications with a login redirect server-side, so click a
-  // /notifications link on the homepage instead (the content script intercepts it).
-  await send('browsingContext.navigate', { context: first, url: 'https://github.com/', wait: 'complete' });
-  await send('script.evaluate', {
-    target: { context: first },
-    awaitPromise: false,
-    expression: `(() => { const a = document.createElement('a'); a.href = '/notifications'; a.textContent = 'n'; document.body.prepend(a); a.click(); })()`,
-  });
-}
 let ctx = null;
 for (let i = 0; i < 75 && !ctx; i++, await wait(200)) {
   ctx = (await allContexts()).find((c) => c.url.startsWith(`${BASE}/${entry}`))?.context ?? null;
 }
-assert.ok(
-  ctx,
-  devBuild ? 'github.com/notifications did not redirect to the inbox' : 'options page did not open on install',
-);
+assert.ok(ctx, `${entry} did not open on install`);
 
 const urlOf = async () => (await send('browsingContext.getTree', { root: ctx })).contexts[0].url;
 const navigate = (url) => send('browsingContext.navigate', { context: ctx, url, wait: 'complete' });
@@ -333,6 +319,24 @@ await evaluate(`document.getElementById('ghni-test').click()`);
 await wait(1000);
 url = await urlOf();
 step('?native=1 disables the redirect for the tab', url.startsWith('https://github.com/'), url);
+
+// ---------------------------------------------------------------- about:addons
+
+// Settings should also be reachable from the add-on's page in about:addons (Preferences tab).
+await navigate('about:addons');
+await evaluate(
+  `(gViewController.loadView('addons://detail/' + encodeURIComponent(${JSON.stringify(EXT_ID)}) + '/preferences'), true)`,
+);
+let prefsShown = false;
+for (let i = 0; i < 50 && !prefsShown; i++, await wait(200)) {
+  prefsShown = await evaluate(`(() => {
+    const b = document.querySelector('inline-options-browser browser');
+    return !!b && b.currentURI?.spec === '${BASE}/options.html' && b.getBoundingClientRect().height > 200;
+  })()`);
+}
+step('about:addons shows the settings under Preferences', prefsShown);
+await wait(1500);
+console.log(`  screenshot: ${await screenshot('addons-preferences')}`);
 
 console.log('\nintercepted by in-page guard (not sent):');
 for (const m of recorded) console.log(`  ${m}`);

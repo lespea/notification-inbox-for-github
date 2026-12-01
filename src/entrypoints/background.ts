@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { GitHub } from '../lib/api';
-import { getSettings, inboxUrl, setSettings } from '../lib/settings';
+import { getSettings, inboxUrl, openSettingsTab, setSettings } from '../lib/settings';
 
 const ALARM = 'poll';
 
@@ -53,7 +53,9 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(async ({ reason }) => {
     ensureAlarm(true);
     await seeded;
-    if (reason === 'install' && !(await getSettings()).token) browser.runtime.openOptionsPage();
+    // First install: settings to add a token, or straight to the inbox if there already is one
+    // (kept storage, or a dev profile with a seeded token).
+    if (reason === 'install') await ((await getSettings()).token ? openInbox() : openSettingsTab());
   });
   browser.runtime.onStartup.addListener(() => ensureAlarm(true));
 

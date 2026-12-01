@@ -47,6 +47,14 @@ export function inboxUrl(): string {
   return browser.runtime.getURL('/inbox.html');
 }
 
+/**
+ * Settings as a full tab. (runtime.openOptionsPage() would open the small embedded copy in
+ * about:addons, where Firefox shows the options page under the add-on's Preferences tab.)
+ */
+export function openSettingsTab() {
+  return browser.tabs.create({ url: browser.runtime.getURL('/options.html') });
+}
+
 // ---------------------------------------------------------------- opened-but-not-done (done workflow)
 
 /** thread id -> ms timestamp when opened from the inbox. */

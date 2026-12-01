@@ -29,7 +29,10 @@ A replacement for `github.com/notifications` built on the GitHub API:
 1. Create a **classic** token with `notifications` (+ `repo` for private-repo state):
    <https://github.com/settings/tokens/new?scopes=notifications,repo&description=Notification%20Inbox>.
    Fine-grained tokens can't use the notifications API.
-2. Paste it in the extension's settings page (it opens automatically on first install).
+2. Paste it in the extension's settings page. It opens automatically on first install; later, use
+   **Settings** in the inbox or the add-on's **Preferences** tab in `about:addons`.
+3. Open the inbox with the toolbar button, or any `github.com/notifications` link. When a token
+   is already set at install time, the inbox opens instead of the settings page.
 
 ## Stack
 
@@ -80,9 +83,9 @@ just update    # bump mise.lock (project tools only) and npm deps within package
 `fnox.toml` holds three age-encrypted secrets, decrypted on demand by [fnox](https://github.com/jdx/fnox)
 (installed by `mise install`; needs your age key):
 
-| Secret | Used by |
-|---|---|
-| `TEST_PAT` | `just dev`: seeded as the token into an empty dev profile. `just smoke` / `just e2e`: the test token (`$GITHUB_TOKEN` overrides it, `gh auth token` is the fallback) |
+| Secret                             | Used by                                                                                                                                                              |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TEST_PAT`                         | `just dev`: seeded as the token into an empty dev profile. `just smoke` / `just e2e`: the test token (`$GITHUB_TOKEN` overrides it, `gh auth token` is the fallback) |
 | `API_JWT_ISSUER`, `API_JWT_SECRET` | `just publish` / `just sign-unlisted`: decrypted only for the signing step (`fnox exec --only`) and handed to web-ext via its environment, never on the command line |
 
 The token only goes into **dev** builds (`.output/firefox-mv3-dev`). Release builds compile it to

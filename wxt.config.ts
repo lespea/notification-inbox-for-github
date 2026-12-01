@@ -50,7 +50,7 @@ export default defineConfig({
   manifest: {
     name: NAME,
     description:
-      'A fast, repo-grouped replacement for github.com/notifications: every unread item, instant mark-read, keyboard driven.',
+      'A fast, repo-grouped replacement for github.com/notifications: every notification, instant done / mark-read, keyboard driven.',
     homepage_url: 'https://github.com/lespea/notification-inbox-for-github',
     icons: { 48: '/icon.svg', 96: '/icon.svg' },
     permissions: ['storage', 'alarms'],

@@ -8,12 +8,12 @@
   import HelpDialog from '../../components/HelpDialog.svelte';
   import RepoGroup from '../../components/RepoGroup.svelte';
   import { inbox } from '../../lib/inbox.svelte';
-  import { getSettings, type Settings, setSettings } from '../../lib/settings';
+  import { getSettings, openSettingsTab, type Settings, setSettings } from '../../lib/settings';
 
   let help: HelpDialog;
   let filterEl: HTMLInputElement;
 
-  const openSettings = () => browser.runtime.openOptionsPage();
+  const openSettings = () => openSettingsTab();
   const focusedGroup = (fn: (repo: string) => unknown) => () => {
     const g = inbox.groupOf(inbox.focusId);
     if (g) fn(g.repo);
