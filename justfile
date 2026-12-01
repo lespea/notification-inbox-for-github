@@ -76,17 +76,25 @@ zip: lint
     {{ pnpm }} exec wxt zip -b firefox
     scripts/check-release.sh {{ output }} ".output/notification-inbox-for-github-$(jq -r .version package.json)-sources.zip"
 
-# Bump the patch version (AMO needs a new version number for every upload)
-bump:
-    {{ pnpm }} version patch --no-git-tag-version
-    @jq -r '"version is now " + .version' package.json
+# Cut a release from a clean, up-to-date main: run `just ci`, bump the version (patch, minor, major or
+# X.Y.Z), commit, tag vX.Y.Z and push both. The tag's workflow reruns CI and creates the GitHub Release.
+[doc('Bump version, commit, tag vX.Y.Z and push; CI then creates the GitHub Release')]
+release bump="patch":
+    mise exec -- scripts/release.sh {{ bump }}
 
-# Submit to addons.mozilla.org as a public (listed) add-on, with the source zip AMO requires.
-# The AMO API keys (https://addons.mozilla.org/developers/addon/api/key/) are decrypted from
-# fnox.toml (API_JWT_ISSUER / API_JWT_SECRET) only for the signing step.
-[doc('Submit to AMO as a listed add-on (keys decrypted from fnox)')]
-publish: zip
+# Submit the checked-out release to addons.mozilla.org as a public (listed) add-on, with the source
+# zip AMO requires. Only for a commit tagged by `just release` whose GitHub Release exists (CI
+# passed), and only if the local zips match that release's. The AMO API keys
+# (https://addons.mozilla.org/developers/addon/api/key/) are decrypted from fnox.toml
+# (API_JWT_ISSUER / API_JWT_SECRET) only for the signing step.
+[doc('Submit the tagged release to AMO (checks it; keys decrypted from fnox)')]
+publish: publish-check-git zip
+    mise exec -- scripts/check-publish.sh assets
     {{ fnox }} exec --only 'API_JWT_*' -- mise exec -- scripts/sign.sh listed
+
+[private]
+publish-check-git:
+    mise exec -- scripts/check-publish.sh git
 
 # Signed .xpi for private use without a public listing (lands in dist/)
 [doc('Signed unlisted .xpi from AMO (keys decrypted from fnox)')]

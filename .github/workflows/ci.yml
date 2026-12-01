@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call: # release.yml reruns all of CI on the tagged commit
 
 permissions:
   contents: read

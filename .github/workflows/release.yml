@@ -1,0 +1,51 @@
+name: Release
+
+# Pushed by `just release`. Reruns all of CI on the tagged commit, then creates the GitHub Release
+# with the extension zip, the AMO source zip and an unsigned .xpi. No secrets: publishing to AMO
+# stays local (`just publish`), which checks that this release exists and matches its own build.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Tag matches package.json
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          v="$(jq -r .version package.json)"
+          [[ $GITHUB_REF_NAME == "v$v" ]] || { echo "::error::tag $GITHUB_REF_NAME but package.json says $v"; exit 1; }
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: GitHub Release
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Built and checked by the ci job above (lint, secret check, reproducible rebuild).
+      - uses: actions/download-artifact@v8
+        with:
+          name: extension-zips
+          path: zips
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          cp "zips/notification-inbox-for-github-$v-firefox.zip" "zips/notification-inbox-for-github-$v-unsigned.xpi"
+          (cd zips && sha256sum -- * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" zips/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --generate-notes \
+            --notes "Install from addons.mozilla.org once this version is approved there. The .xpi here is unsigned (Firefox Developer Edition / Nightly with xpinstall.signatures.required = false). The sources zip is what AMO reviewers rebuild from; the build is reproducible."
