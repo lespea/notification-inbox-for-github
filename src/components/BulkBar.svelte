@@ -15,8 +15,8 @@
 </script>
 
 {#if inbox.all.length}
-  <div class="sticky top-[53px] z-[9] flex items-center gap-2 border-b border-line bg-canvas px-5 py-2 max-md:static max-md:px-3">
-    <label class="flex min-w-30 cursor-pointer items-center gap-1.5 text-[13px]">
+  <div class="sticky top-(--header-h,53px) z-[9] flex items-center gap-2 border-b border-line bg-canvas px-5 py-2 max-md:static max-md:px-3">
+    <label class="flex min-w-30 cursor-pointer items-center gap-1.5 text-[0.875rem]">
       <input
         type="checkbox"
         checked={allSel}

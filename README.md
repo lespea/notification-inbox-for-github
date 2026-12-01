@@ -16,6 +16,8 @@ A replacement for `github.com/notifications` built on the GitHub API:
   anything that arrives later stays unread).
 - Open/merged/closed/draft state and author (batched GraphQL). Unread items link straight to
   the latest comment.
+- Click anywhere on a row to open it (new tab, or background per settings); Ctrl/⌘-click or
+  middle-click opens it in the background.
 - Filter chips (reason, type) and a text filter (title, repo, `#123`).
 - Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background), `x`, `*`, `r`, `R`, `e`,
   `E`, `m`, `z`/`Z`, `/`, `.`, `?`.

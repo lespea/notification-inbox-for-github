@@ -27,6 +27,24 @@
   function onTitleAux(e: MouseEvent) {
     if (e.button === 1) inbox.opened(n.id);
   }
+
+  /** Clicks on the row outside its own controls (the title link handles itself). */
+  const onControl = (e: MouseEvent) => (e.target as Element).closest('a, button, input, label');
+
+  // Anywhere on the row opens it like the title: click → per settings, Ctrl/⌘/middle-click → background.
+  function onRowClick(e: MouseEvent) {
+    if (onControl(e)) return;
+    if (window.getSelection()?.toString()) return; // selecting text, not clicking
+    inbox.open(n.id, e.ctrlKey || e.metaKey || inbox.settings.openInBackground);
+  }
+
+  function onRowAux(e: MouseEvent) {
+    if (e.button === 1 && !onControl(e)) inbox.open(n.id, true);
+  }
+
+  function onRowMouseDown(e: MouseEvent) {
+    if (e.button === 1 && !onControl(e)) e.preventDefault(); // no autoscroll cursor on middle-click
+  }
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -35,11 +53,11 @@
   data-unread={n.unread || undefined}
   data-selected={selected || undefined}
   data-focused={focused || undefined}
-  class="group/row relative flex items-center gap-2.5 border-t border-line py-1.5 pr-2.5 pl-3.5 first:border-t-0 hover:bg-hover
+  class="group/row relative flex cursor-pointer items-center gap-2.5 border-t border-line py-1.5 pr-2.5 pl-3.5 first:border-t-0 hover:bg-hover
     {selected ? 'bg-sel hover:bg-sel' : ''} {focused ? 'bg-hover shadow-[inset_3px_0_0_var(--gh-accent)]' : ''}"
-  onclick={(e) => {
-    if (!(e.target as Element).closest('a, button, input')) inbox.setFocus(n.id, false);
-  }}
+  onclick={onRowClick}
+  onauxclick={onRowAux}
+  onmousedown={onRowMouseDown}
 >
   {#if n.unread}
     <span class="absolute top-1/2 left-1 size-1.5 -translate-y-1/2 rounded-full bg-accent" aria-label="unread"></span>

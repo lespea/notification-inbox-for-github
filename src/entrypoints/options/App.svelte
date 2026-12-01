@@ -100,7 +100,7 @@
       <input
         bind:value={tokenInput}
         type="password"
-        class="field flex-1 font-mono text-[13px]"
+        class="field flex-1 font-mono text-[0.875rem]"
         placeholder="ghp_…"
         autocomplete="off"
         spellcheck="false"
@@ -109,7 +109,7 @@
       <button type="button" class="btn" onclick={saveToken}>Save &amp; test</button>
     </div>
     <p
-      class="mt-2 min-h-5 text-[13px] {tokenStatus.ok === true ? 'text-open' : tokenStatus.ok === false ? 'text-closed' : ''}"
+      class="mt-2 min-h-5 text-[0.875rem] {tokenStatus.ok === true ? 'text-open' : tokenStatus.ok === false ? 'text-closed' : ''}"
     >
       {tokenStatus.text}
     </p>
@@ -171,7 +171,7 @@
       />
       minute(s)
     </label>
-    <p class="min-h-5 text-[13px] text-open">{savedMsg}</p>
+    <p class="min-h-5 text-[0.875rem] text-open">{savedMsg}</p>
   </section>
 
   <button type="button" class="link-btn" onclick={() => browser.tabs.create({ url: inboxUrl() })}>Open the inbox →</button>

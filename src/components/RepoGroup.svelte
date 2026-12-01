@@ -79,7 +79,7 @@
   {#if more}
     <button
       type="button"
-      class="block w-full cursor-pointer border-t border-line bg-subtle p-1.5 text-[13px] text-accent hover:underline"
+      class="block w-full cursor-pointer border-t border-line bg-subtle p-1.5 text-[0.875rem] text-accent hover:underline"
       onclick={() => inbox.toggleExpand(g.repo)}>{more}</button
     >
   {/if}

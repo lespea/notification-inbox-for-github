@@ -12,6 +12,11 @@
 
   let help: HelpDialog;
   let filterEl: HTMLInputElement;
+  // The select-all bar sticks just below the header, whose height depends on text size and wrapping.
+  let headerH = $state(53);
+  $effect(() => {
+    document.documentElement.style.setProperty('--header-h', `${headerH}px`);
+  });
 
   const openSettings = () => openSettingsTab();
   const focusedGroup = (fn: (repo: string) => unknown) => () => {
@@ -107,7 +112,7 @@
 <svelte:window onkeydown={onKeydown} />
 <svelte:document onvisibilitychange={onVisibility} />
 
-<header class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-subtle px-5 py-2.5 max-md:px-3">
+<header bind:offsetHeight={headerH} class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-subtle px-5 py-2.5 max-md:px-3">
   <div class="flex items-center gap-2">
     <img src="/icon.svg" alt="" width="22" height="22" />
     <h1 class="text-base font-semibold">Notifications</h1>
@@ -131,8 +136,8 @@
     <Sync class="size-4 {inbox.loading ? 'animate-spin' : ''}" />
   </button>
   <span class="text-xs text-muted">{inbox.status}</span>
-  <nav class="ml-auto flex items-center gap-3.5 text-[13px]">
-    <button type="button" class="link-btn" title="Keyboard shortcuts (?)" onclick={() => help.open()}>Keys</button>
+  <nav class="ml-auto flex items-center gap-3.5 text-[0.875rem]">
+    <button type="button" class="link-btn" title="Keyboard shortcuts" onclick={() => help.open()}>Shortcuts <kbd>?</kbd></button>
     <a href="https://github.com/notifications?native=1" title="GitHub's own page (no redirect for this tab)">GitHub view</a>
     <button type="button" class="link-btn" onclick={openSettings}>Settings</button>
   </nav>

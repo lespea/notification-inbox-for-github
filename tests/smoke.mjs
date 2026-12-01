@@ -143,6 +143,24 @@ step(
   'o opens focused row in background tab',
   mutations.some((m) => m.startsWith('TAB ') && m.endsWith('active=false')),
 );
+{
+  const row = rows()[0];
+  const tabs = () => mutations.filter((m) => m.startsWith('TAB ')).length;
+  let before = tabs();
+  await click(row.querySelector('time'));
+  step('clicking anywhere on a row opens it', tabs() === before + 1 && mutations.at(-1).endsWith('active=true'));
+  before = tabs();
+  row.querySelector('time').dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true }));
+  await wait(20);
+  step(
+    'middle-clicking a row opens it in the background',
+    tabs() === before + 1 && mutations.at(-1).endsWith('active=false'),
+  );
+  before = tabs();
+  await click(row.querySelector('input[type=checkbox]'));
+  await click(row.querySelector('input[type=checkbox]'));
+  step('row checkbox does not open it', tabs() === before);
+}
 if (workflow === 'done' && openedId) {
   step('done mode: opened row stays listed', !!$(`[data-row="${openedId}"]`));
   step('done mode: opened row remembered', openedId in (store.opened ?? {}));
