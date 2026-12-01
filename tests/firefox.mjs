@@ -1,14 +1,16 @@
 // End-to-end test in a real (headless) Firefox, driven over WebDriver BiDi.
 //
 // Installs the BUILT extension (.output/firefox-mv3) as a temporary add-on in a throwaway profile,
-// stores your token, opens the inbox against your real notifications, exercises it, checks the
-// github.com redirect, and saves screenshots to .output/screenshots/.
+// opens the inbox, exercises it, checks the github.com redirect and the about:addons settings, and
+// saves screenshots to .output/screenshots/.
 //
-// Safety: mutating API calls are blocked twice: a BiDi network intercept fails every
-// non-GET request to api.github.com except GraphQL queries, and an in-page fetch guard records them
-// instead of sending. The guard is verified before anything that could mutate is pressed.
+// Live (default): your token and real notifications. Mutating API calls are blocked twice: a BiDi
+// network intercept fails every non-GET request to api.github.com except GraphQL queries, and an
+// in-page fetch guard records them instead of sending. The guard is verified before anything that could mutate is pressed.
+// --fixtures[=scenario]: every API request (pages and background) is answered at the network layer by
+// the fake GitHub in tests/fake-github.mjs, and the checks are exact. No token needed (CI).
 //
-// Usage: GITHUB_TOKEN=… node tests/firefox.mjs [--dark] [--keep]
+// Usage: [GITHUB_TOKEN=…] node tests/firefox.mjs [--fixtures[=no-discussions]] [--dark] [--read] [--keep]
 //        FIREFOX=/path/to/firefox overrides the binary (default: firefox-developer-edition).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -16,6 +18,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createFakeGitHub, expectedView } from './fake-github.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 // --dev-build: test the `just dev` build, whose token must come from its own DEV_GITHUB_TOKEN seed.
@@ -23,8 +26,13 @@ const devBuild = process.argv.includes('--dev-build');
 const OUT = join(ROOT, devBuild ? '.output/firefox-mv3-dev' : '.output/firefox-mv3');
 const SHOTS = join(ROOT, '.output/screenshots');
 const FIREFOX = process.env.FIREFOX ?? 'firefox-developer-edition';
-const token = process.env.GITHUB_TOKEN;
-if (!token) throw new Error('GITHUB_TOKEN is required');
+const fixturesArg = process.argv.find((a) => a.startsWith('--fixtures'));
+const scenario = fixturesArg?.split('=')[1] ?? 'default';
+const fixtures = !!fixturesArg;
+const token = fixtures ? 'fixture-token' : process.env.GITHUB_TOKEN;
+if (!token) throw new Error('GITHUB_TOKEN is required (or pass --fixtures)');
+const REPO_CAP = 5;
+const fakeNow = Date.now();
 const dark = process.argv.includes('--dark');
 const keep = process.argv.includes('--keep');
 const workflow = process.argv.includes('--read') ? 'read' : 'done';
@@ -125,15 +133,36 @@ await send('session.new', { capabilities: {} });
 const { extension } = await send('webExtension.install', { extensionData: { type: 'path', path: OUT } });
 step('extension installs as a temporary add-on', extension === EXT_ID, extension);
 
-// Network-level guard: block mutating calls to the API.
+// Network level, for every API request (pages and background):
+//  - live: let reads through, fail anything that could change data;
+//  - fixtures: answer everything from the fake GitHub (one shared state), so nothing reaches GitHub.
+const netFake = fixtures ? createFakeGitHub({ now: fakeNow, scenario }) : null;
 const blocked = [];
 await send('session.subscribe', { events: ['network.beforeRequestSent'] });
+// Request bodies (GraphQL queries) are only readable through a data collector.
+if (netFake) await send('network.addDataCollector', { dataTypes: ['request'], maxEncodedDataSize: 1_000_000 });
 await send('network.addIntercept', {
   phases: ['beforeRequestSent'],
   urlPatterns: [{ type: 'pattern', protocol: 'https', hostname: 'api.github.com' }],
 });
+const requestBody = async (id) => {
+  const { bytes } = await send('network.getData', { dataType: 'request', request: id });
+  return bytes.type === 'base64' ? Buffer.from(bytes.value, 'base64').toString('utf8') : bytes.value;
+};
 handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
   if (!isBlocked) return;
+  if (netFake) {
+    const body = request.method === 'GET' ? null : await requestBody(request.request);
+    const r = netFake.handle(request.method, request.url, body);
+    await send('network.provideResponse', {
+      request: request.request,
+      statusCode: r.status,
+      reasonPhrase: r.status < 300 ? 'OK' : 'Error',
+      headers: Object.entries(r.headers).map(([name, value]) => ({ name, value: { type: 'string', value } })),
+      ...(r.body == null ? {} : { body: { type: 'string', value: r.body } }),
+    });
+    return;
+  }
   const safe = request.method === 'GET' || (request.method === 'POST' && request.url.endsWith('/graphql'));
   if (safe) await send('network.continueRequest', { request: request.request });
   else {
@@ -208,7 +237,7 @@ step(
   await evaluate(`browser.permissions.contains({ origins: ['https://api.github.com/*', 'https://github.com/*'] })`),
 );
 await evaluate(
-  `browser.storage.local.set({ ${devBuild ? '' : `token: ${JSON.stringify(token)}, `}repoCap: 5, workflow: ${JSON.stringify(workflow)}, opened: {} })`,
+  `browser.storage.local.set({ ${devBuild ? '' : `token: ${JSON.stringify(token)}, `}repoCap: ${REPO_CAP}, workflow: ${JSON.stringify(workflow)}, opened: {} })`,
 );
 await wait(300);
 await goExt('options.html');
@@ -217,6 +246,12 @@ step(
   devBuild ? 'dev build seeded the token; options page validates it' : 'options page validates the token',
   await evaluate(`document.body.textContent.includes('Authenticated as')`),
 );
+if (fixtures) {
+  step(
+    'options page shows the (fake) user and scopes',
+    await evaluate(`document.body.textContent.includes('Authenticated as octocat (scopes: notifications, repo)')`),
+  );
+}
 console.log(`  screenshot: ${await screenshot('options')}`);
 
 // ---------------------------------------------------------------- inbox
@@ -251,7 +286,22 @@ const stats = await evaluate(`JSON.stringify({
   bodyBg: getComputedStyle(document.body).backgroundColor,
 })`);
 const s = JSON.parse(stats);
-step('inbox shows notifications', s.rows > 0, `${s.repos} repos, ${s.rows} rows, ${s.unread} unread`);
+if (fixtures) {
+  const exp = expectedView(createFakeGitHub({ now: fakeNow, scenario }).threads, { cap: REPO_CAP, workflow });
+  step(
+    `fixtures (${scenario}): exact repos, rows and count`,
+    s.repos === exp.repos && s.rows === exp.rows && s.title === `(${exp.count}) Notifications`,
+    `${s.repos}/${exp.repos} repos, ${s.rows}/${exp.rows} rows, title ${s.title}`,
+  );
+  step(
+    'state icons coloured from GraphQL',
+    await evaluate(
+      `[...document.querySelectorAll('[data-row]')].find((r) => r.textContent.includes('Bump tokio'))?.querySelector('.text-merged') != null`,
+    ),
+  );
+} else {
+  step('inbox shows notifications', s.rows > 0, `${s.repos} repos, ${s.rows} rows, ${s.unread} unread`);
+}
 step('octicons render', s.icons >= s.rows);
 step('tailwind theme applied', s.bodyBg !== 'rgba(0, 0, 0, 0)', s.bodyBg);
 const layout = JSON.parse(
@@ -300,12 +350,14 @@ step('x selects', await evaluate(`document.querySelectorAll('[data-row][data-sel
 console.log(`  screenshot: ${await screenshot('selected')}`);
 await key('Escape');
 step('Esc clears selection', await evaluate(`document.querySelectorAll('[data-row][data-selected]').length === 0`));
-if (focusedId) {
+// Whatever is focused now (r moves focus on to the next row).
+const doneId = await evaluate(`document.querySelector('[data-row][data-focused]')?.dataset.row ?? ''`);
+if (doneId) {
   await key('e');
   step(
     'e marks focused row done (row removed, DELETE intercepted)',
     await evaluate(
-      `!document.querySelector('[data-row="${focusedId}"]') && window.__mutations.includes('DELETE /notifications/threads/${focusedId}')`,
+      `!document.querySelector('[data-row="${doneId}"]') && window.__mutations.includes('DELETE /notifications/threads/${doneId}')`,
     ),
   );
 }

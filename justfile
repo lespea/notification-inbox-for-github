@@ -13,6 +13,10 @@ default:
 # Install the pinned toolchain (mise.lock) and dependencies (pnpm-lock.yaml)
 install:
     mise install
+    just install-deps
+
+# Dependencies exactly as locked in pnpm-lock.yaml (CI installs the toolchain separately)
+install-deps:
     {{ pnpm }} install --frozen-lockfile
 
 # Day-to-day development: a dev build (.output/firefox-mv3-dev) that rebuilds and reloads the
@@ -103,3 +107,26 @@ update:
 e2e *args: build
     GITHUB_TOKEN="$(just test-token)" FIREFOX="${FIREFOX:-firefox-developer-edition}" \
         {{ pnpm }} exec node tests/firefox.mjs {{ args }}
+
+# ---------------------------------------------------------------- CI (no token, no real GitHub)
+
+# Everything CI runs, locally: lint, release checks, and the tests against the fake GitHub
+[doc('Run what CI runs: lint, zip + secret check, reproducible rebuild, fixture tests')]
+ci: zip reproducible smoke-fixtures e2e-fixtures
+
+[doc('Rebuild from the AMO source zip in a clean dir and require identical output')]
+reproducible: zip
+    mise exec -- scripts/check-reproducible.sh
+
+[doc('Fast headless-DOM tests against the fake GitHub (every workflow and scenario)')]
+smoke-fixtures: build
+    {{ pnpm }} exec node tests/smoke.mjs --fixtures
+    {{ pnpm }} exec node tests/smoke.mjs --fixtures --read
+    {{ pnpm }} exec node tests/smoke.mjs --fixtures --show-read
+    {{ pnpm }} exec node tests/smoke.mjs --fixtures=no-discussions
+    {{ pnpm }} exec node tests/smoke.mjs --fixtures=no-discussions --read
+
+[doc('Real headless Firefox tests against the fake GitHub, light and dark ($FIREFOX picks the build)')]
+e2e-fixtures: build
+    FIREFOX="${FIREFOX:-firefox-developer-edition}" {{ pnpm }} exec node tests/firefox.mjs --fixtures
+    FIREFOX="${FIREFOX:-firefox-developer-edition}" {{ pnpm }} exec node tests/firefox.mjs --fixtures=no-discussions --read --dark

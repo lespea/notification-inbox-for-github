@@ -75,6 +75,7 @@ just lint      # build + svelte-check + biome + Mozilla add-on linter (strict)
 just fmt       # biome auto-format / safe fixes
 just smoke     # fast headless-DOM test against your real notifications
 just e2e       # real headless Firefox Developer Edition test + screenshots (--dark, --read, --dev-build)
+just ci        # everything CI runs: lint, zips, reproducible rebuild, tests against a fake GitHub
 just xpi       # unsigned .xpi in dist/ for a permanent Developer Edition install
 just zip       # extension + AMO source zip, then a check that neither contains secrets
 just update    # bump mise.lock (project tools only) and npm deps within package.json ranges
@@ -106,9 +107,35 @@ need fnox. To rotate the dev token, clear it in the dev profile's settings page 
 
 ### Tests
 
-`smoke` and `e2e` only read from GitHub: every
-mutating call is intercepted and never sent. `e2e` blocks them both in the page and at the
-network layer, and checks the guard works before pressing anything.
+Two test drivers, each runnable against your real notifications or against a fake GitHub:
+
+| | live (your token) | fixtures (no token, exact checks) |
+|---|---|---|
+| fast, simulated DOM (`tests/smoke.mjs`) | `just smoke` | `just smoke-fixtures` |
+| real headless Firefox (`tests/firefox.mjs`) | `just e2e` | `just e2e-fixtures` |
+
+**Live** runs only read from GitHub: every mutating call is intercepted and never sent. `e2e` blocks
+them both in the page and at the network layer, and checks the guard works before pressing anything.
+
+**Fixture** runs use `tests/fake-github.mjs`: a stateful fake API with 12 notifications in 3 repos
+(issues, PRs and discussions in every state, a release, read and unread, a repo above the per-repo
+cap). It mirrors GitHub's GraphQL fragment validation, and the `no-discussions` scenario covers the
+batch with no Discussion fragment, which once turned every state icon grey. In Firefox the fake
+answers at the network layer (WebDriver BiDi), so the pages and the background share it.
+
+### CI
+
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, with the toolchain
+from `mise.lock`, and never talks to the real API:
+
+- **lint + release**: `just zip` (lint, zips, secret check) and `just reproducible` (rebuild
+  from the AMO source zip in a clean directory and require byte-identical output); the zips are
+  uploaded as an artifact.
+- **smoke**: `just smoke-fixtures` (all workflows and scenarios).
+- **e2e**: `just e2e-fixtures` on Firefox release and Developer Edition, light and dark, with
+  screenshots uploaded as artifacts.
+
+`just ci` runs the same thing locally.
 
 The dev/test recipes launch Firefox Developer Edition directly (`web-ext.config.ts`), in its own
 profile, next to any Firefox you already have open. Set `FIREFOX=/path/to/firefox` to use another

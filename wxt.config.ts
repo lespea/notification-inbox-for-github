@@ -1,9 +1,12 @@
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import Icons from 'unplugin-icons/vite';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'wxt';
 
 const NAME = 'Notification Inbox for GitHub';
+const PROJECT_ROOT = dirname(fileURLToPath(import.meta.url));
 
 /**
  * Put the Svelte runtime in its own `chunks/svelte-*.js` so scripts/lint-addon.sh can allowlist
@@ -29,12 +32,12 @@ function svelteRuntimeChunk(): Plugin {
  * the builder's home directory.
  */
 function relativePaths(): Plugin {
-  let root = '';
+  // The project root is where this config file lives. (Not derived from Vite's root, which is
+  // sometimes srcDir and sometimes the project: trimming a trailing "/src" broke when the project
+  // folder itself is named src, e.g. a reviewer unzipping the sources into ./src.)
+  const root = `${PROJECT_ROOT}/`;
   return {
     name: 'relative-paths',
-    configResolved(config) {
-      root = `${config.root.replace(/\/+$/, '').replace(/\/src$/, '')}/`;
-    },
     renderChunk(code) {
       return code.includes(root) ? { code: code.replaceAll(root, ''), map: null } : null;
     },

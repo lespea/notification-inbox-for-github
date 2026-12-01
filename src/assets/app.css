@@ -1,4 +1,6 @@
-@import 'tailwindcss';
+/* Only scan src/ for class names: anything else (tests, CI config) isn't in the AMO source zip, and
+   scanning it made the CSS differ between this repo and a rebuild from that zip. */
+@import 'tailwindcss' source('..');
 
 /* GitHub-like palette; follows the OS light/dark setting. */
 :root {
