@@ -3,7 +3,7 @@
   import { browser } from 'wxt/browser';
   import HistorySettings from '../../components/HistorySettings.svelte';
   import SignIn from '../../components/SignIn.svelte';
-  import { GitHub } from '../../lib/api';
+  import { GitHub, parseTokenExpiration } from '../../lib/api';
   import { getPat, savePat } from '../../lib/session';
   import { DEFAULTS, getSettings, inboxUrl, type Settings, setSettings } from '../../lib/settings';
 
@@ -13,13 +13,16 @@
   const TOKEN_URL = `${TOKEN_BASE}&scopes=notifications`;
   /** Opt-in: classic `repo` is full read/write on every private repository, used here only to read state. */
   const TOKEN_URL_REPO = `${TOKEN_BASE}&scopes=notifications,repo`;
+  /** The user's classic tokens on GitHub: regenerate one with an expiration date, or delete it. */
+  const TOKENS_URL = 'https://github.com/settings/tokens';
 
   let s = $state<Settings>({ ...DEFAULTS });
   /** The saved personal access token ('' for none): tested, and hinted at by its last characters. */
   let pat = $state('');
   /** Only ever what the user typed: the stored token is never put back into the page. */
   let tokenInput = $state('');
-  let tokenStatus = $state<{ text: string; ok?: boolean }>({ text: '' });
+  /** `neverExpires`: the token works, and GitHub says it has no expiration date. */
+  let tokenStatus = $state<{ text: string; ok?: boolean; neverExpires?: boolean }>({ text: '' });
   let savedMsg = $state('');
   let hasPerms = $state(true);
   /** The personal access token section is folded away unless a token is saved. */
@@ -46,6 +49,14 @@
   }
   const tokenHint = $derived(pat ? maskToken(pat) : '');
 
+  /** "30 December 2026" for the expiration GitHub reports; what it sent, if that isn't a date known here. */
+  function expirationText(header: string) {
+    const ms = parseTokenExpiration(header);
+    return ms === null
+      ? header
+      : new Date(ms).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' });
+  }
+
   /** Bumped whenever the status is set from elsewhere, so a slower, older test can't overwrite it. */
   let testSeq = 0;
   async function testToken(token: string) {
@@ -57,7 +68,7 @@
     tokenStatus = { text: 'Testing…' };
     let status: typeof tokenStatus;
     try {
-      const { login, scopes } = await new GitHub(token).user();
+      const { login, scopes, expiration } = await new GitHub(token).user();
       if (!scopes.length && token.startsWith('github_pat_')) {
         status = {
           text: `Authenticated as ${login}, but this is a fine-grained token; the notifications API needs a classic one.`,
@@ -65,9 +76,11 @@
         };
       } else {
         const ok = scopes.includes('notifications') || scopes.includes('repo');
+        const expires = expiration === null ? '' : `, expires ${expirationText(expiration)}`;
         status = {
-          text: `✓ Authenticated as ${login} (scopes: ${scopes.join(', ') || 'none'})${ok ? '' : ': missing the "notifications" scope!'}`,
+          text: `✓ Authenticated as ${login} (scopes: ${scopes.join(', ') || 'none'})${expires}${ok ? '' : ': missing the "notifications" scope!'}`,
           ok,
+          neverExpires: expiration === null,
         };
       }
     } catch (e) {
@@ -194,6 +207,14 @@
     >
       {tokenStatus.text}
     </p>
+    {#if tokenStatus.neverExpires}
+      <p class="mb-2 rounded-md border border-line bg-subtle p-3 text-[0.875rem]" data-token-never-expires>
+        <strong>This token has no expiration date.</strong> A copy of it keeps working until you delete the token on
+        GitHub. Consider replacing it with one that expires
+        (<a href={TOKENS_URL} target="_blank" rel="noopener">your tokens on GitHub →</a>), or signing in with GitHub
+        above, where the token in use is replaced every few hours.
+      </p>
+    {/if}
     <p class="text-xs text-muted">
       Kept only in this browser profile, in the extension's own database: not encrypted, but out of reach of web pages
       and of the script the extension runs in github.com pages. Sent only to api.github.com.

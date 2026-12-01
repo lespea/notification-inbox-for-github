@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { activityText, lastItem, newSince, TIMELINE_VARS, toActivity } from '../src/lib/activity.ts';
-import { ApiError, GitHub } from '../src/lib/api.ts';
+import { ApiError, GitHub, parseTokenExpiration } from '../src/lib/api.ts';
 import {
   Auth,
   accessKey,
@@ -154,6 +154,35 @@ test('errors carry the status and the API message', async () => {
     new GitHub(TOKEN).user(),
     (e) => e instanceof ApiError && e.status === 401 && e.message === 'GET /user: 401 Bad credentials',
   );
+});
+
+test('user(): scopes, and the expiration date GitHub reports for a token that has one', async () => {
+  replies.push(
+    json({ login: 'octocat' }, 200, {
+      'X-OAuth-Scopes': 'notifications, repo',
+      'GitHub-Authentication-Token-Expiration': '2026-12-30 08:00:00 UTC',
+    }),
+    json({ login: 'octocat' }, 200, { 'X-OAuth-Scopes': 'notifications' }),
+  );
+  assert.deepEqual(await new GitHub(TOKEN).user(), {
+    login: 'octocat',
+    scopes: ['notifications', 'repo'],
+    expiration: '2026-12-30 08:00:00 UTC',
+  });
+  assert.deepEqual(await new GitHub(TOKEN).user(), { login: 'octocat', scopes: ['notifications'], expiration: null });
+});
+
+test('parseTokenExpiration reads the forms GitHub sends, and nothing else', () => {
+  const at = Date.UTC(2026, 11, 30, 8, 0, 0);
+  assert.equal(parseTokenExpiration('2026-12-30 08:00:00 UTC'), at);
+  assert.equal(parseTokenExpiration(' 2026-12-30 08:00:00 UTC '), at);
+  assert.equal(parseTokenExpiration('2026-12-30 01:00:00 -0700'), at);
+  assert.equal(parseTokenExpiration('2026-12-30 09:00:00 +01:00'), at);
+  assert.equal(parseTokenExpiration('2026-12-30T08:00:00Z'), at);
+  assert.equal(parseTokenExpiration('2026-12-30 08:00:00'), at, 'no zone: UTC');
+  assert.equal(parseTokenExpiration('next Tuesday'), null);
+  assert.equal(parseTokenExpiration('2026-13-45 08:00:00 UTC'), null);
+  assert.equal(parseTokenExpiration(''), null);
 });
 
 // ---------------------------------------------------------------- rate limits

@@ -34,6 +34,18 @@ function linkRel(header: string | null, rel: string): string | null {
   return m ? m[1] : null;
 }
 
+/**
+ * The time in a GitHub-Authentication-Token-Expiration header ("2026-12-30 08:00:00 UTC", or with
+ * a numeric offset such as "-0700"), as epoch ms; null if it isn't in a form known here.
+ */
+export function parseTokenExpiration(header: string): number | null {
+  const m = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)\s*(UTC|Z|[+-]\d\d:?\d\d)?$/.exec(header.trim());
+  if (!m) return null;
+  const zone = !m[3] || m[3] === 'UTC' ? 'Z' : m[3].replace(/^([+-]\d\d)(\d\d)$/, '$1:$2');
+  const ms = Date.parse(`${m[1]}T${m[2]}${zone}`);
+  return Number.isNaN(ms) ? null : ms;
+}
+
 export interface GraphQLResponse<T = unknown> {
   data?: T;
   errors?: { message: string }[];
@@ -199,14 +211,16 @@ export class GitHub {
     }
   }
 
-  async user(): Promise<{ login: string; scopes: string[] }> {
+  async user(): Promise<{ login: string; scopes: string[]; expiration: string | null }> {
     const res = await this.req('GET', '/user');
     const { login } = (await res.json()) as { login: string };
     const scopes = (res.headers.get('X-OAuth-Scopes') ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    return { login, scopes };
+    // GitHub sends this header only for a token that has an expiration date.
+    const expiration = res.headers.get('GitHub-Authentication-Token-Expiration')?.trim() || null;
+    return { login, scopes, expiration };
   }
 
   /** All notifications, following pagination (the API caps per_page at 50). */

@@ -93,9 +93,11 @@ extension's OAuth app, tokens you want SSO-authorized per organization, or if yo
 one with only the `notifications` scope
 (<https://github.com/settings/tokens/new?scopes=notifications&description=Notification%20Inbox>, or
 [with `notifications` + `repo`](https://github.com/settings/tokens/new?scopes=notifications,repo&description=Notification%20Inbox)).
-Fine-grained tokens can't use the notifications API. The settings page keeps one credential at a
-time: saving a token signs you out, signing in removes the token. (Should both ever be stored, the
-sign-in is used.)
+Fine-grained tokens can't use the notifications API. Give the token an expiration date: the settings
+page warns about one that has none, since a copy of it works until you delete the token on GitHub (a
+sign-in's token is replaced every 8 hours). The settings page keeps one credential at a time: saving
+a token signs you out, signing in removes the token. (Should both ever be stored, the sign-in is
+used.)
 
 ### How sign-in works
 

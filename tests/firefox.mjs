@@ -326,6 +326,12 @@ if (fixtures) {
     'options page shows the (fake) user and scopes',
     await evaluate(`document.body.textContent.includes('Authenticated as octocat (scopes: notifications, repo)')`),
   );
+  step(
+    '...and warns that the token has no expiration date (GitHub reports none for it)',
+    await evaluate(
+      `[...document.querySelectorAll('[data-token-never-expires] a')].some((a) => a.href === 'https://github.com/settings/tokens')`,
+    ),
+  );
 }
 const historySection = `document.querySelector('[data-history-settings]')`;
 step(
