@@ -5,15 +5,15 @@
 // --fixtures[=scenario]: against the fake GitHub in tests/fake-github.mjs, with exact assertions.
 // No token or network needed (CI).
 //
-// The history (IndexedDB) runs on fake-indexeddb; --no-indexeddb leaves IndexedDB out, as some
-// private-browsing setups do, and checks the inbox works without it.
+// IndexedDB (the credentials and the history) runs on fake-indexeddb.
 //
-// Usage: [GITHUB_TOKEN=…] node tests/smoke.mjs [--fixtures[=no-discussions]] [--read] [--show-read] [--no-indexeddb]
+// Usage: [GITHUB_TOKEN=…] node tests/smoke.mjs [--fixtures[=no-discussions]] [--read] [--show-read]
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import { openCredentials, readCredentials, writeCredentials } from '../src/lib/credential-store.ts';
 import { createFakeGitHub, expectedView } from './fake-github.mjs';
 
 const OUT = resolve(import.meta.dirname, '../.output/firefox-mv3');
@@ -25,7 +25,7 @@ if (!token) throw new Error('GITHUB_TOKEN is required (or pass --fixtures)');
 // --read: mark-read workflow (add --show-read to include read items). Default: done workflow.
 const showRead = process.argv.includes('--show-read');
 const workflow = showRead || process.argv.includes('--read') ? 'read' : 'done';
-const store = { token, workflow, showRead, repoCap: 3 };
+const store = { workflow, showRead, repoCap: 3 };
 
 // Done workflow, fixtures: threads opened from the inbox, as earlier versions and tabs left them.
 const DAY = 24 * 60 * 60 * 1000;
@@ -48,9 +48,7 @@ HTMLDialogElement.prototype.showModal ??= function () {
   this.open = true;
 };
 Element.prototype.scrollIntoView ??= () => {};
-const idb = !process.argv.includes('--no-indexeddb');
-if (idb) await import('fake-indexeddb/auto');
-else delete globalThis.indexedDB;
+await import('fake-indexeddb/auto');
 
 const mutations = [];
 const badges = [];
@@ -76,42 +74,61 @@ globalThis.fetch = async (url, opts = {}) => {
   return read ? realFetch(url, opts) : new Response(null, { status: 205 });
 };
 const listeners = () => ({ addListener() {}, removeListener() {} });
-// storage.local over `store`. Like the real thing, every change is reported to the onChanged
-// listeners of every extension page: here that is the inbox under test, so the test changing
-// storage through this looks to the inbox exactly like another tab doing it.
+// storage.local over `store`, and storage.session over a store of its own. Like the real thing,
+// every change is reported to the onChanged listeners of every extension page: here that is the
+// inbox under test, so the test changing storage through this looks to the inbox exactly like
+// another tab doing it.
 const storageListeners = new Set();
-const storageChanged = (changes) => {
-  if (!Object.keys(changes).length) return;
-  setTimeout(() => {
-    for (const l of [...storageListeners]) l(changes, 'local');
-  });
+/** `changed` runs after a change, before the listeners hear of it. */
+const storageArea = (store, area, changed = async () => {}) => {
+  const notify = async (changes) => {
+    if (!Object.keys(changes).length) return;
+    await changed();
+    setTimeout(() => {
+      for (const l of [...storageListeners]) l(changes, area);
+    });
+  };
+  return {
+    get: async (keys) => {
+      if (keys == null) return structuredClone(store);
+      // An object asks for exactly its keys, with its values as the defaults.
+      const defaults = typeof keys === 'string' || Array.isArray(keys) ? {} : keys;
+      const names = Object.keys(defaults).concat(typeof keys === 'string' ? keys : Array.isArray(keys) ? keys : []);
+      const found = names.filter((k) => k in store).map((k) => [k, store[k]]);
+      return structuredClone({ ...defaults, ...Object.fromEntries(found) });
+    },
+    set: async (o) => {
+      const changes = {};
+      for (const [k, newValue] of Object.entries(structuredClone(o))) {
+        changes[k] = k in store ? { oldValue: store[k], newValue } : { newValue };
+        store[k] = newValue;
+      }
+      await notify(changes);
+    },
+    remove: async (keys) => {
+      const changes = {};
+      for (const k of [keys].flat()) {
+        if (!(k in store)) continue;
+        changes[k] = { oldValue: store[k] };
+        delete store[k];
+      }
+      await notify(changes);
+    },
+  };
 };
-const storage = {
-  get: async (keys) => {
-    if (keys == null) return structuredClone(store);
-    // An object asks for exactly its keys, with its values as the defaults.
-    const defaults = typeof keys === 'string' || Array.isArray(keys) ? {} : keys;
-    const names = Object.keys(defaults).concat(typeof keys === 'string' ? keys : Array.isArray(keys) ? keys : []);
-    const found = names.filter((k) => k in store).map((k) => [k, store[k]]);
-    return structuredClone({ ...defaults, ...Object.fromEntries(found) });
-  },
-  set: async (o) => {
-    const changes = {};
-    for (const [k, newValue] of Object.entries(structuredClone(o))) {
-      changes[k] = k in store ? { oldValue: store[k], newValue } : { newValue };
-      store[k] = newValue;
-    }
-    storageChanged(changes);
-  },
-  remove: async (keys) => {
-    const changes = {};
-    for (const k of [keys].flat()) {
-      if (!(k in store)) continue;
-      changes[k] = { oldValue: store[k] };
-      delete store[k];
-    }
-    storageChanged(changes);
-  },
+const storage = storageArea(store, 'local');
+
+// The credentials are in IndexedDB, not in storage (src/lib/credential-store.ts, which the test
+// uses on the same database as the page). `creds` is what is stored, read again whenever anyone
+// announces a change through storage.session, as the page does after it writes.
+const credentialsDb = await openCredentials();
+await writeCredentials(credentialsDb, { token });
+const creds = await readCredentials(credentialsDb);
+const session = storageArea({}, 'session', async () => Object.assign(creds, await readCredentials(credentialsDb)));
+/** Another extension context (the settings page, another tab) changes the stored credentials. */
+const setCredentials = async (patch) => {
+  await writeCredentials(credentialsDb, patch);
+  await session.set({ credentialsChanged: `${Date.now()}-${Math.random()}` });
 };
 globalThis.browser = {
   runtime: {
@@ -125,6 +142,7 @@ globalThis.browser = {
   },
   storage: {
     local: storage,
+    session,
     onChanged: {
       addListener: (l) => storageListeners.add(l),
       removeListener: (l) => storageListeners.delete(l),
@@ -171,7 +189,6 @@ const untilAsync = async (fn, ms = 10_000) => {
  */
 const historyRecords = () =>
   new Promise((resolve) => {
-    if (!idb) return resolve([]);
     const req = indexedDB.open('history');
     req.onupgradeneeded = () => req.transaction.abort();
     req.onerror = () => resolve([]);
@@ -244,7 +261,7 @@ if (seed) {
   const row = $(`[data-row="${legacyRead.id}"]`);
   step('thread from the legacy map is listed, as read', !!row && !row.hasAttribute('data-unread'));
 }
-if (exp && idb) {
+if (exp) {
   step(
     'history: every listed thread recorded, under the account',
     await untilAsync(async () => {
@@ -432,7 +449,7 @@ const countBefore = document.title;
 await press('e');
 step('e marks selection done (rows removed)', rows().length === n - pick && $$('[data-selected]').length === 0);
 step('done sent DELETEs', mutations.filter((m) => m.startsWith('DELETE ')).length === pick);
-if (fake && idb) {
+if (fake) {
   const doneIds = mutations.filter((m) => m.startsWith('DELETE ')).map((m) => m.split('/').at(-1));
   step(
     'history: done is stamped on the record',
@@ -491,14 +508,12 @@ if (fake) {
     '...and they stay listed (read) after a refresh',
     doneIds.every((id) => $(`[data-row="${id}"]:not([data-unread])`)),
   );
-  if (idb) {
-    step(
-      'history: restored, no longer done',
-      await untilAsync(async () =>
-        (await Promise.all(doneIds.map(recordOf))).every((r) => r.restoredAt > 0 && r.doneAt === undefined),
-      ),
-    );
-  }
+  step(
+    'history: restored, no longer done',
+    await untilAsync(async () =>
+      (await Promise.all(doneIds.map(recordOf))).every((r) => r.restoredAt > 0 && r.doneAt === undefined),
+    ),
+  );
   // Done again: back where the test was.
   for (const id of doneIds) await click($(`[data-row="${id}"] button[title^="Done"]`));
   await wait(50);
@@ -658,7 +673,7 @@ const choose = async (label, value) => {
   select.dispatchEvent(new Event('change', { bubbles: true }));
   await wait(50);
 };
-if (fake && idb) {
+if (fake) {
   await press('Escape');
   const inboxRows = rows().length;
   const sent = mutations.length;
@@ -802,15 +817,6 @@ if (fake && idb) {
   await click($(`[data-row="${back}"] button[title^="Done"]`)); // back to how it was
   await until(() => !(`restored:${back}` in store));
 }
-if (fake && !idb) {
-  await press('h');
-  step(
-    'without IndexedDB the History view says it is unavailable',
-    await until(() => /History isn't available here/.test($('[data-history]')?.textContent ?? '')),
-  );
-  await press('h');
-  step('...and h goes back to a working inbox', !$('[data-history]') && rows().length > 0);
-}
 
 const groupRead = $$('button[title^="Mark everything in this repo read"]').find((b) => !b.disabled);
 if (groupRead) {
@@ -883,7 +889,7 @@ if (fake) {
   await refresh();
   const before = rows().length;
   let release = await hold();
-  await storage.set({ token: '' });
+  await setCredentials({ token: '' });
   await wait(50);
   release();
   await idle();
@@ -893,11 +899,11 @@ if (fake) {
     `${before} -> ${rows().length} rows`,
   );
   step('...and the header is not left "Loading…"', !$('header').textContent.includes('Loading'));
-  await storage.set({ token });
+  await setCredentials({ token });
   step('token back: the notifications are too', await until(() => rows().length === before));
 
   release = await hold();
-  await storage.set({ token: 'other-token' });
+  await setCredentials({ token: 'other-token' });
   await wait(50);
   release();
   await idle();
@@ -906,7 +912,7 @@ if (fake) {
     rows().length === 0 && text().includes('All caught up') && lists.at(-1).startsWith('Bearer other-token'),
     `${rows().length} rows, last list request: ${lists.at(-1)}`,
   );
-  await storage.set({ token });
+  await setCredentials({ token });
   step('token switched back: notifications return', await until(() => rows().length > 0));
   intercept = null;
 }
@@ -939,25 +945,22 @@ if (fake) {
     refreshToken: tokens.refresh_token,
     refreshExpiresAt: at + tokens.refresh_token_expires_in * 1000,
   };
-  const bearer = () => `Bearer ${store.oauth?.accessToken}`;
+  const bearer = () => `Bearer ${creds.oauth?.accessToken}`;
   const signedInRecords = async () => (await historyRecords()).filter((r) => r.account === oauth.login);
   const lookupsBefore = userLookups;
   await idle();
-  await storage.set({ token: '', oauth });
+  await setCredentials({ token: '', oauth });
   await until(() => rows().length > 0 && apiAuth.at(-1) === bearer());
   await idle();
   step(
     'signed in with GitHub: the inbox loads with the access token',
     rows().length > 0 && apiAuth.at(-1) === `Bearer ${tokens.access_token}`,
   );
-  if (idb) {
-    step(
-      "...and the history files what it lists under the sign-in's login, without asking GitHub who that is",
-      (await untilAsync(async () => (await signedInRecords()).length >= rows().length)) &&
-        userLookups === lookupsBefore,
-      `${(await signedInRecords()).length} records, ${userLookups - lookupsBefore} /user request(s)`,
-    );
-  }
+  step(
+    "...and the history files what it lists under the sign-in's login, without asking GitHub who that is",
+    (await untilAsync(async () => (await signedInRecords()).length >= rows().length)) && userLookups === lookupsBefore,
+    `${(await signedInRecords()).length} records, ${userLookups - lookupsBefore} /user request(s)`,
+  );
 
   // GitHub ended the access token early (8 hours passed while the machine slept, say): the 401
   // renews it, and the request goes again with the new one.
@@ -972,8 +975,8 @@ if (fake) {
   step(
     'access token rejected (401): renewed once, the request retried with the new token',
     fake.auth.refreshes === refreshes + 1 &&
-      store.oauth.accessToken !== tokens.access_token &&
-      store.oauth.refreshToken !== tokens.refresh_token &&
+      creds.oauth.accessToken !== tokens.access_token &&
+      creds.oauth.refreshToken !== tokens.refresh_token &&
       apiAuth.slice(sent).includes(bearer()),
     `${fake.auth.refreshes - refreshes} refresh(es)`,
   );
@@ -982,7 +985,7 @@ if (fake) {
     rows()[0] === keep.row && rows().length === keep.count && keep.row.hasAttribute('data-selected'),
   );
   await press('Escape');
-  if (idb) {
+  {
     const count = (await signedInRecords()).length;
     await press('h');
     step(
@@ -1020,8 +1023,8 @@ if (fake) {
   refreshes = fake.auth.refreshes;
   await idle();
   const firstRow = rows()[0];
-  const before = store.oauth.accessToken;
-  await storage.set({ oauth: { ...store.oauth, expiresAt: Date.now() - 1 } });
+  const before = creds.oauth.accessToken;
+  await setCredentials({ oauth: { ...creds.oauth, expiresAt: Date.now() - 1 } });
   await wait(50);
   const from = apiAuth.length;
   await refresh();
@@ -1029,7 +1032,7 @@ if (fake) {
   step(
     'access token about to expire: renewed first, the old one never sent again',
     fake.auth.refreshes === refreshes + 1 &&
-      store.oauth.accessToken !== before &&
+      creds.oauth.accessToken !== before &&
       !apiAuth.slice(from).includes(`Bearer ${before}`) &&
       rows()[0] === firstRow,
   );
@@ -1046,7 +1049,7 @@ if (fake) {
   );
   step(
     '...the sign-in is marked invalid and its tokens are gone',
-    store.oauth.invalid === true && store.oauth.accessToken === '' && store.oauth.refreshToken === null,
+    creds.oauth.invalid === true && creds.oauth.accessToken === '' && creds.oauth.refreshToken === null,
   );
   step('...and no count overwrites the "!" badge', badges.length === pushed);
   refreshes = fake.auth.refreshes;
@@ -1054,10 +1057,10 @@ if (fake) {
   step('...with no further refresh attempts', fake.auth.refreshes === refreshes);
 
   // Signed out: no credential left; a pasted token brings the list back.
-  await storage.set({ oauth: null });
+  await setCredentials({ oauth: null });
   await idle();
   step('signed out: the not-connected notice', rows().length === 0 && text().includes('Not connected to GitHub'));
-  await storage.set({ token });
+  await setCredentials({ token });
   step(
     'a personal access token works again after that',
     (await until(() => rows().length > 0)) && apiAuth.at(-1) === `Bearer ${token}`,

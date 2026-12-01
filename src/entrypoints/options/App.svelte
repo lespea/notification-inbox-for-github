@@ -4,7 +4,7 @@
   import HistorySettings from '../../components/HistorySettings.svelte';
   import SignIn from '../../components/SignIn.svelte';
   import { GitHub } from '../../lib/api';
-  import { savePat } from '../../lib/session';
+  import { getPat, savePat } from '../../lib/session';
   import { DEFAULTS, getSettings, inboxUrl, type Settings, setSettings } from '../../lib/settings';
 
   const ORIGINS = ['https://api.github.com/*', 'https://github.com/*'];
@@ -15,6 +15,8 @@
   const TOKEN_URL_REPO = `${TOKEN_BASE}&scopes=notifications,repo`;
 
   let s = $state<Settings>({ ...DEFAULTS });
+  /** The saved personal access token ('' for none): tested, and hinted at by its last characters. */
+  let pat = $state('');
   /** Only ever what the user typed: the stored token is never put back into the page. */
   let tokenInput = $state('');
   let tokenStatus = $state<{ text: string; ok?: boolean }>({ text: '' });
@@ -42,7 +44,7 @@
     const tail = token.length >= 20 ? token.slice(-4) : '';
     return `${prefix}…${tail}`;
   }
-  const tokenHint = $derived(s.token ? maskToken(s.token) : '');
+  const tokenHint = $derived(pat ? maskToken(pat) : '');
 
   /** Bumped whenever the status is set from elsewhere, so a slower, older test can't overwrite it. */
   let testSeq = 0;
@@ -77,21 +79,27 @@
   async function saveToken() {
     const token = tokenInput.trim();
     if (token) {
-      await savePat(token); // also signs out of a GitHub sign-in: one credential at a time
-      s.token = token;
+      try {
+        await savePat(token); // also signs out of a GitHub sign-in: one credential at a time
+      } catch (e) {
+        testSeq++;
+        tokenStatus = { text: `✗ Could not save the token: ${(e as Error).message}`, ok: false };
+        return;
+      }
+      pat = token;
       tokenInput = '';
     } else {
       // Nothing typed: never wipe the stored token, test it again. Read it fresh, since another
       // copy of this page (a tab and about:addons) may have changed it.
-      s.token = (await getSettings()).token;
+      pat = await getPat();
     }
-    testToken(s.token);
+    testToken(pat);
   }
 
   async function removeToken() {
     testSeq++;
     await savePat('');
-    s.token = '';
+    pat = '';
     tokenInput = '';
     tokenStatus = { text: '' };
   }
@@ -112,16 +120,16 @@
   /** Signing in removed the saved token. */
   async function signedIn() {
     testSeq++;
-    s.token = (await getSettings()).token;
+    pat = await getPat();
     tokenInput = '';
     tokenStatus = { text: '' };
   }
 
   onMount(async () => {
-    s = await getSettings();
-    patOpen = s.token !== '';
+    [s, pat] = await Promise.all([getSettings(), getPat()]);
+    patOpen = pat !== '';
     checkPerms();
-    if (s.token) testToken(s.token);
+    if (pat) testToken(pat);
   });
 </script>
 
@@ -138,7 +146,7 @@
     </section>
   {/if}
 
-  <SignIn {hasPerms} {checkPerms} {grant} hasPat={s.token !== ''} onSignedIn={signedIn} />
+  <SignIn {hasPerms} {checkPerms} {grant} hasPat={pat !== ''} onSignedIn={signedIn} />
 
   <details class="mb-4 rounded-lg border border-line p-4" bind:open={patOpen} data-pat>
     <summary class="cursor-pointer text-base font-semibold">Advanced: use a personal access token instead</summary>
@@ -162,7 +170,7 @@
       </p>
       <a href={TOKEN_URL_REPO} target="_blank" rel="noopener">Create a token with <code>notifications</code> + <code>repo</code> →</a>
     </div>
-    {#if s.token}
+    {#if pat}
       <p class="mb-2 flex flex-wrap items-center gap-2">
         <span>A token is saved: <code data-token-hint>{tokenHint}</code></span>
         <button type="button" class="btn btn-sm" onclick={removeToken}>Remove token</button>
@@ -173,8 +181,8 @@
         bind:value={tokenInput}
         type="password"
         class="field min-w-48 flex-1 font-mono text-[0.875rem]"
-        aria-label={s.token ? 'New GitHub token' : 'GitHub token'}
-        placeholder={s.token ? 'Paste a new token to replace it' : 'ghp_…'}
+        aria-label={pat ? 'New GitHub token' : 'GitHub token'}
+        placeholder={pat ? 'Paste a new token to replace it' : 'ghp_…'}
         autocomplete="off"
         spellcheck="false"
         onkeydown={(e) => e.key === 'Enter' && saveToken()}
@@ -186,7 +194,10 @@
     >
       {tokenStatus.text}
     </p>
-    <p class="text-xs text-muted">Stored only in this browser profile's extension storage and sent only to api.github.com.</p>
+    <p class="text-xs text-muted">
+      Kept only in this browser profile, in the extension's own database: not encrypted, but out of reach of web pages
+      and of the script the extension runs in github.com pages. Sent only to api.github.com.
+    </p>
   </details>
 
   <HistorySettings />

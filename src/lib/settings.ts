@@ -1,5 +1,4 @@
 import { browser } from 'wxt/browser';
-import type { OAuthCredential } from './auth';
 
 /**
  * done: GitHub's archive flow. No "mark read" anywhere; the inbox is unread threads plus ones you
@@ -9,15 +8,8 @@ import type { OAuthCredential } from './auth';
  */
 export type Workflow = 'done' | 'read';
 
+/** Everything in storage.local but the per-thread keys below. The credentials are not here: see session.ts. */
 export interface Settings {
-  /** A pasted classic personal access token ('' for none). */
-  token: string;
-  /**
-   * What "Sign in with GitHub" stored (null for none); used instead of `token` when both exist. Read
-   * it through activeCredential() (auth.ts), and change it only through session.ts: its tokens
-   * rotate, under a lock that setSettings() doesn't take.
-   */
-  oauth: OAuthCredential | null;
   workflow: Workflow;
   pollMinutes: number;
   /** Redirect github.com/notifications to the inbox. */
@@ -36,8 +28,6 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
-  token: '',
-  oauth: null,
   workflow: 'done',
   pollMinutes: 2,
   takeover: true,

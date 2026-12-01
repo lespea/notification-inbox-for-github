@@ -1,6 +1,7 @@
-// The credential logic of auth.ts bound to this browser: storage.local, the Web Locks API and the
-// refresh request. Every extension context (inbox tabs, the settings page, the background) imports
-// this and gets its own Auth; storage and the lock are what they share.
+// The credential logic of auth.ts bound to this browser: the credentials database
+// (credential-store.ts), the Web Locks API and the refresh request. Every extension context (inbox
+// tabs, the settings page, the background) imports this and gets its own Auth; the database and
+// the lock are what they share.
 import { browser } from 'wxt/browser';
 import { GitHub, type TokenSource } from './api';
 import {
@@ -12,6 +13,7 @@ import {
   type SourceOptions,
   type StoredAuth,
 } from './auth';
+import { openCredentials, readCredentials, writeCredentials } from './credential-store';
 import { refreshAccessToken, type TokenResponse } from './oauth';
 
 /** One name for every context: whoever holds it is the only one renewing or replacing the credentials. */
@@ -33,9 +35,69 @@ function lock<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+let opened: Promise<IDBDatabase | null> | null = null;
+
+/**
+ * The credentials database, opened once per context. null where Firefox gives the extension no
+ * IndexedDB (a private window, or "never remember history"): nothing can be kept there.
+ */
+function database(): Promise<IDBDatabase | null> {
+  opened ??= openCredentials().then(
+    (db) => {
+      // Should the connection go away (a later version upgrading the schema, or the browser
+      // closing it), the next read or write opens a new one.
+      const forget = () => {
+        opened = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        forget();
+      };
+      db.onclose = forget;
+      return db;
+    },
+    (e) => {
+      console.warn('credentials: IndexedDB could not be opened', e);
+      return null;
+    },
+  );
+  return opened;
+}
+
 async function read(): Promise<StoredAuth> {
-  const { token, oauth } = await browser.storage.local.get({ token: '', oauth: null });
-  return { token: typeof token === 'string' ? token : '', oauth: (oauth as StoredAuth['oauth']) ?? null };
+  const db = await database();
+  return db ? readCredentials(db) : { token: '', oauth: null };
+}
+
+/**
+ * The storage.session key that tells the other contexts the credentials have changed. It holds no
+ * credential, only a value that differs every time. storage.session is kept in memory, and unlike
+ * storage.local it is not open to content scripts.
+ */
+const CHANGED = 'credentialsChanged';
+
+async function write(patch: Partial<StoredAuth>): Promise<void> {
+  const db = await database();
+  if (!db) {
+    throw new Error(
+      "Firefox gives the extension nowhere to keep a credential here (a private window, or 'never remember history')",
+    );
+  }
+  await writeCredentials(db, patch);
+  await browser.storage.session.set({ [CHANGED]: `${Date.now()}-${Math.random()}` });
+}
+
+/**
+ * Call `fn` whenever the stored credentials change, whichever context changed them (this one
+ * included): signed in or out, a token saved or removed, a sign-in renewed or lapsed. Returns the
+ * function that stops it.
+ */
+export function onCredentialsChanged(fn: () => void): () => void {
+  const listener = (changes: Record<string, unknown>, area: string) => {
+    if (area === 'session' && CHANGED in changes) fn();
+  };
+  browser.storage.onChanged.addListener(listener);
+  return () => browser.storage.onChanged.removeListener(listener);
 }
 
 let instance: Auth | null = null;
@@ -45,7 +107,7 @@ function auth(): Auth {
   if (instance) return instance;
   instance = new Auth({
     read,
-    write: (patch) => browser.storage.local.set(patch),
+    write,
     lock,
     refresh: (refreshToken) => refreshAccessToken(refreshToken),
     now: () => Date.now(),
@@ -56,6 +118,11 @@ function auth(): Auth {
 /** The credential in use (a sign-in, else a pasted token), or null. */
 export function getCredential(): Promise<Credential | null> {
   return auth().credential();
+}
+
+/** The pasted personal access token as stored ('' for none): the settings page tests it and shows its last characters. */
+export async function getPat(): Promise<string> {
+  return (await auth().stored()).token;
 }
 
 /** The same without its tokens, for the settings page. */

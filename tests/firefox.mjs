@@ -261,9 +261,59 @@ step(
   'host permissions granted',
   await evaluate(`browser.permissions.contains({ origins: ['https://api.github.com/*', 'https://github.com/*'] })`),
 );
+// The credentials are not in storage but in an IndexedDB database of the extension's origin
+// (src/lib/credential-store.ts). These read and change it from an extension page the way the
+// extension's own contexts do: the same database, and the storage.session note that tells the
+// other contexts of a change.
+const CREDENTIALS_DB = `new Promise((res, rej) => {
+  const req = indexedDB.open('credentials', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('auth');
+  req.onsuccess = () => res(req.result);
+  req.onerror = () => rej(req.error);
+})`;
+/** The stored `token` or `oauth`; null if there is none. */
+const stored = async (name) =>
+  JSON.parse(
+    await evaluate(`(async () => {
+      const db = await ${CREDENTIALS_DB};
+      try {
+        return await new Promise((res, rej) => {
+          const get = db.transaction('auth').objectStore('auth').get(${JSON.stringify(name)});
+          get.onsuccess = () => res(JSON.stringify(get.result ?? null));
+          get.onerror = () => rej(get.error);
+        });
+      } finally {
+        db.close();
+      }
+    })()`),
+  );
+/** Store the given keys ('' or null deletes one), as another extension context would. */
+const setStored = (patch) =>
+  evaluate(`(async () => {
+    const db = await ${CREDENTIALS_DB};
+    await new Promise((res, rej) => {
+      const tx = db.transaction('auth', 'readwrite');
+      for (const [key, value] of Object.entries(${JSON.stringify(patch)})) {
+        if (value) tx.objectStore('auth').put(value, key);
+        else tx.objectStore('auth').delete(key);
+      }
+      tx.oncomplete = res;
+      tx.onerror = () => rej(tx.error);
+    });
+    db.close();
+    await browser.storage.session.set({ credentialsChanged: String(Math.random()) });
+    return true;
+  })()`);
+/** Whether any of `secrets` appears anywhere in storage.local, which github.com's content script can read. */
+const inLocalStorage = (secrets) =>
+  evaluate(
+    `browser.storage.local.get(null).then((all) => { const text = JSON.stringify(all); return ${JSON.stringify(secrets.filter(Boolean))}.some((s) => text.includes(s)); })`,
+  );
+
 await evaluate(
-  `browser.storage.local.set({ ${devBuild ? '' : `token: ${JSON.stringify(token)}, `}repoCap: ${REPO_CAP}, workflow: ${JSON.stringify(workflow)}, opened: {} })`,
+  `browser.storage.local.set({ repoCap: ${REPO_CAP}, workflow: ${JSON.stringify(workflow)}, opened: {} })`,
 );
+if (!devBuild) await setStored({ token });
 await wait(300);
 await goExt('options.html');
 await until(`document.body.textContent.includes('Authenticated as')`, 15_000);
@@ -297,8 +347,12 @@ step(
   ),
 );
 // The stored token must never be echoed back into the page: empty input, masked hint only.
-const storedToken = () => evaluate(`browser.storage.local.get('token').then((r) => r.token ?? '')`);
+const storedToken = async () => (await stored('token')) ?? '';
 const savedToken = await storedToken();
+step(
+  'the token is kept out of storage.local, where the github.com content script could read it',
+  savedToken !== '' && !(await inLocalStorage([savedToken])),
+);
 step(
   'options page does not put the stored token back into the page',
   await evaluate(`(() => {
@@ -357,7 +411,7 @@ step(
   )) && (await storedToken()) === '',
 );
 // Put it back for the rest of the run.
-await evaluate(`browser.storage.local.set({ token: ${JSON.stringify(savedToken)} })`);
+await setStored({ token: savedToken });
 await wait(300);
 
 // ---------------------------------------------------------------- inbox
@@ -921,12 +975,6 @@ if (fixtures) {
 // that sign-in: renewal with several tabs open, a refused refresh token, a change of scopes and
 // sign out. Fixtures only: a live run never starts a real sign-in (the login URLs fail there).
 if (netFake) {
-  const stored = async (name) =>
-    JSON.parse(
-      await evaluate(
-        `browser.storage.local.get(${JSON.stringify(name)}).then((r) => JSON.stringify(r[${JSON.stringify(name)}] ?? null))`,
-      ),
-    );
   const textOf = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)})?.textContent.trim() ?? ''`);
   /** Whether any token of the stored sign-in appears anywhere in the page. */
   const tokenInPage = async () => {
@@ -942,9 +990,8 @@ if (netFake) {
   };
 
   // Signed out, no pasted token either; the history (turned off above) on again, and empty.
-  await evaluate(
-    `browser.storage.local.remove(['token', 'oauth']).then(() => browser.storage.local.set({ historyEnabled: true })).then(() => true)`,
-  );
+  await setStored({ token: '', oauth: null });
+  await evaluate(`browser.storage.local.set({ historyEnabled: true }).then(() => true)`);
   await goExt('options.html');
 
   // The CSP lets extension pages reach the two login URLs (the fake answers 404 to a client ID
@@ -1033,6 +1080,10 @@ if (netFake) {
       signedIn.expiresAt > Date.now() + 7 * 3_600_000 &&
       !(await tokenInPage()),
   );
+  step(
+    '...and neither token is in storage.local',
+    !(await inLocalStorage([signedIn?.accessToken, signedIn?.refreshToken])),
+  );
   console.log(`  screenshot: ${await screenshot('options-signed-in')}`);
 
   // The inbox on the sign-in, in three tabs at once.
@@ -1071,9 +1122,7 @@ if (netFake) {
   const refreshesBefore = netFake.auth.refreshes;
   refreshDelay = 1000; // a slow answer, so the contexts overlap
   netFake.auth.expireAccessTokens();
-  await evaluate(
-    `browser.storage.local.get('oauth').then(({ oauth }) => browser.storage.local.set({ oauth: { ...oauth, expiresAt: Date.now() - 1000 } })).then(() => true)`,
-  );
+  await setStored({ oauth: { ...(await stored('oauth')), expiresAt: Date.now() - 1000 } });
   const reload = `(window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true })), true)`;
   await Promise.all(tabs.map((t) => evaluateIn(t, reload)));
   await waitFor(async () => netFake.auth.refreshes > refreshesBefore);
@@ -1174,7 +1223,7 @@ if (netFake) {
 // that one request would go to the real api.github.com (and with a sign-in, a refresh could go to
 // the real github.com). The sign-in was signed out above; drop the token too while still on an
 // extension page.
-if (fixtures) await evaluate(`browser.storage.local.remove('token').then(() => true)`);
+if (fixtures) await setStored({ token: '' });
 
 // ---------------------------------------------------------------- github.com redirect
 

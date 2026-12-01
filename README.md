@@ -48,8 +48,13 @@ A replacement for `github.com/notifications` built on the GitHub API:
 ## Privacy
 
 - **Credentials.** The sign-in's tokens (or a pasted personal access token) are kept in this browser
-  profile's local extension storage. The access token (or pasted token) is sent only to
-  `api.github.com`; the API client refuses any other origin.
+  profile, in an IndexedDB database of the extension's own. They are not encrypted there (a browser
+  extension has no keychain to use), but unlike the extension's ordinary storage, that database is
+  out of reach of web pages and of the script the extension runs in github.com pages: only the
+  extension's own pages and background can ask Firefox for it. Firefox provides no such database in
+  private windows (or anywhere once it is set to never remember history), so the extension is signed
+  out there. The access token (or pasted token) is sent only to `api.github.com`; the API client
+  refuses any other origin.
 - **Sign-in.** Signing in and renewing talk to exactly two URLs, `github.com/login/device/code` and
   `github.com/login/oauth/access_token`, which receive the app's client ID, the scopes asked for,
   the code of a sign-in in progress and the refresh token, and never the access token.
@@ -130,13 +135,14 @@ src/
   components/       RepoGroup, Row, BulkBar, Chips, TypeIcon, HelpDialog, SignIn, HistoryView,
                     HistoryRow, RepoPicker (combobox), HistorySettings
   lib/              api.ts (REST/GraphQL client), oauth.ts (sign-in: the two login URLs), auth.ts +
-                    session.ts (which credential, token renewal), enrich.ts, inbox.svelte.ts
-                    (state + actions), history.ts (IndexedDB store), recorder.ts,
-                    history-view.svelte.ts, …
+                    session.ts (which credential, token renewal), credential-store.ts (where the
+                    tokens are kept), enrich.ts, inbox.svelte.ts (state + actions), history.ts
+                    (IndexedDB store), recorder.ts, history-view.svelte.ts, …
 public/icon.svg
 scripts/lint-addon.sh   Mozilla add-on lint with a two-entry allowlist (see the script)
 tests/unit.mjs          unit tests: API client, sign-in and token renewal, URL helpers (no build, no network)
 tests/history.unit.mjs  unit tests for the history store and recorder (on fake-indexeddb)
+tests/credentials.unit.mjs  unit tests for the credentials database (on fake-indexeddb)
 tests/smoke.mjs         fast headless-DOM test of the built inbox against live data
 tests/firefox.mjs       real Firefox (WebDriver BiDi) end-to-end test + screenshots
 ```
@@ -235,7 +241,7 @@ never sign in (the sign-in URLs are failed at the network layer).
   the AMO source zip in a clean directory and require byte-identical output); the zips are uploaded
   as an artifact.
 - **unit + smoke**: `just unit` (API client, sign-in and renewal, URL helpers, history store) and
-  `just smoke-fixtures` (all workflows and scenarios, one of them without IndexedDB).
+  `just smoke-fixtures` (all workflows and scenarios).
 - **e2e**: `just e2e-fixtures` on Firefox release and Developer Edition, light and dark, with
   screenshots uploaded as artifacts.
 

@@ -1,8 +1,8 @@
 import { type Browser, browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { GitHub } from '../lib/api';
-import { getCredential, tokenSource } from '../lib/session';
-import { getSettings, inboxUrl, openSettingsTab, setSettings } from '../lib/settings';
+import { getCredential, onCredentialsChanged, savePat, tokenSource } from '../lib/session';
+import { getSettings, inboxUrl, openSettingsTab } from '../lib/settings';
 
 const ALARM = 'poll';
 
@@ -57,7 +57,7 @@ async function poll() {
  * Always a personal access token, and not while a sign-in is stored.
  */
 async function seedDevToken() {
-  if (__DEV_GITHUB_TOKEN__ && !(await getCredential())) await setSettings({ token: __DEV_GITHUB_TOKEN__ });
+  if (__DEV_GITHUB_TOKEN__ && !(await getCredential())) await savePat(__DEV_GITHUB_TOKEN__);
 }
 
 /**
@@ -103,9 +103,9 @@ export default defineBackground(() => {
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.pollMinutes) ensureAlarm(true);
-    // Signed in or out, a token saved or removed, or the sign-in was renewed or has lapsed.
-    if (changes.token || changes.oauth) poll();
   });
+  // Signed in or out, a token saved or removed, or the sign-in was renewed or has lapsed.
+  onCredentialsChanged(() => poll());
 
   browser.action.onClicked.addListener(() => openInbox());
 

@@ -1,7 +1,7 @@
 // Which GitHub credential is in use, and keeping an OAuth access token valid.
 //
-// Two kinds of credential, under two storage.local keys:
-//   token  a classic personal access token the user pasted (the `token` setting, as before);
+// Two kinds of credential, under two keys of the credentials database (credential-store.ts):
+//   token  a classic personal access token the user pasted;
 //   oauth  what "Sign in with GitHub" stored: an access token that expires after 8 hours, and the
 //          single-use refresh token that renews it.
 // The settings page keeps only one of them; should both exist anyway, the sign-in is the one used.
@@ -31,7 +31,7 @@ export interface OAuthCredential {
   invalid?: boolean;
 }
 
-/** The two storage.local keys that hold credentials. */
+/** The two stored keys that hold credentials. */
 export interface StoredAuth {
   token: string;
   oauth: OAuthCredential | null;
@@ -204,7 +204,7 @@ export class Auth {
   /**
    * Storage, read afresh every time: no copy is kept in this context, so whatever another context
    * renewed, signed in or out is seen by the very next request (a local read is cheap next to the
-   * request it goes with, and a copy kept up to date by storage.onChanged would lag behind it).
+   * request it goes with, and a copy kept up to date by change events would lag behind it).
    */
   stored(): Promise<StoredAuth> {
     return this.#env.read();

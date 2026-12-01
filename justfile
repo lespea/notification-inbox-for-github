@@ -142,9 +142,9 @@ ci: zip reproducible unit smoke-fixtures e2e-fixtures
 reproducible: zip
     mise exec -- scripts/check-reproducible.sh
 
-[doc('Unit tests for the API client, URL helpers and history store (node:test, no build, no network)')]
+[doc('Unit tests for the API client, URL helpers, credential and history stores (node:test, no build, no network)')]
 unit:
-    {{ pnpm }} exec node --test tests/unit.mjs tests/history.unit.mjs
+    {{ pnpm }} exec node --test tests/unit.mjs tests/history.unit.mjs tests/credentials.unit.mjs
 
 [doc('Fast headless-DOM tests against the fake GitHub (every workflow and scenario)')]
 smoke-fixtures: build
@@ -152,7 +152,7 @@ smoke-fixtures: build
     {{ pnpm }} exec node tests/smoke.mjs --fixtures --read
     {{ pnpm }} exec node tests/smoke.mjs --fixtures --show-read
     {{ pnpm }} exec node tests/smoke.mjs --fixtures=no-discussions
-    {{ pnpm }} exec node tests/smoke.mjs --fixtures=no-discussions --read --no-indexeddb
+    {{ pnpm }} exec node tests/smoke.mjs --fixtures=no-discussions --read
 
 [doc('Real headless Firefox tests against the fake GitHub, light and dark ($FIREFOX picks the build)')]
 e2e-fixtures: build

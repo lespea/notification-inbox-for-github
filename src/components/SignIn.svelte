@@ -2,11 +2,10 @@
   // The settings page's account section: "Sign in with GitHub" (OAuth device flow), the signed-in
   // state and sign out. It never holds a stored token: session.ts hands it the account without them.
   import { onMount } from 'svelte';
-  import { browser } from 'wxt/browser';
   import { GitHub } from '../lib/api';
   import type { AccountInfo } from '../lib/auth';
   import { AUTHORIZATION_URL, pollForToken, requestDeviceCode, signInErrorText, VERIFICATION_URL } from '../lib/oauth';
-  import { completeSignIn, getAccount, signOut, tokenSource } from '../lib/session';
+  import { completeSignIn, getAccount, onCredentialsChanged, signOut, tokenSource } from '../lib/session';
 
   interface Props {
     /** Firefox has granted the host permissions (sign-in needs github.com). */
@@ -149,21 +148,20 @@
       if (phase.name === 'code') now = Date.now();
     }, 1000);
     // Another copy of this page, an inbox tab or the background changed the credential.
-    const onStorage = (changes: Record<string, unknown>, area: string) => {
-      if (area !== 'local' || !('oauth' in changes || 'token' in changes) || phase.name === 'finishing') return;
+    const offCredentials = onCredentialsChanged(() => {
+      if (phase.name === 'finishing') return;
       const was = oauth && !oauth.invalid;
       load().then(() => {
         // Renewals happen in the background all the time; only a real change is checked again.
         if (!!(oauth && !oauth.invalid) !== !!was) validate();
       });
-    };
-    browser.storage.onChanged.addListener(onStorage);
+    });
     // Closing the page ends a sign-in in progress (nothing was stored; the code just expires).
     const onHide = () => attempt?.abort();
     window.addEventListener('pagehide', onHide);
     return () => {
       clearInterval(tick);
-      browser.storage.onChanged.removeListener(onStorage);
+      offCredentials();
       window.removeEventListener('pagehide', onHide);
       attempt?.abort();
     };
@@ -313,7 +311,8 @@
     instead (below).
   </p>
   <p class="text-xs text-muted">
-    The tokens are stored only in this browser profile's extension storage. The access token is sent only to
+    The tokens are kept only in this browser profile, in the extension's own database: not encrypted, but out of reach
+    of web pages and of the script the extension runs in github.com pages. The access token is sent only to
     api.github.com. Signing in and renewing talk to github.com/login/device/code and
     github.com/login/oauth/access_token, which get the extension's public app ID, the scopes asked for, the code of a
     sign-in in progress and the refresh token: never the access token, and nothing else.

@@ -11,6 +11,7 @@
   import RepoGroup from '../../components/RepoGroup.svelte';
   import { historyView } from '../../lib/history-view.svelte';
   import { inbox } from '../../lib/inbox.svelte';
+  import { getCredential, onCredentialsChanged } from '../../lib/session';
   import {
     getSettings,
     openedChanges,
@@ -127,16 +128,25 @@
     // The address may say History (a reload, or Forward into it); the history needs the settings first.
     inbox.init().then(() => historyView.sync());
 
-    const onStorage = async (changes: Record<string, { newValue?: unknown }>, area: string) => {
+    // The settings and the credential as stored now. Only the latest of overlapping reads is applied.
+    let reads = 0;
+    const reapply = async () => {
+      const mine = ++reads;
+      const [settings, credential] = await Promise.all([getSettings(), getCredential()]);
+      if (mine === reads) inbox.applySettings(settings, credential);
+    };
+    const onStorage = (changes: Record<string, { newValue?: unknown }>, area: string) => {
       if (area !== 'local') return;
       // Threads opened or marked done in another inbox tab.
       const opened = openedChanges(changes);
       if (opened.length) inbox.syncOpened(opened);
       const restored = restoredChanges(changes);
       if (restored.length) inbox.syncRestored(restored);
-      if (Object.keys(changes).some((k) => k in inbox.settings)) inbox.applySettings(await getSettings());
+      if (Object.keys(changes).some((k) => k in inbox.settings)) reapply();
     };
     browser.storage.onChanged.addListener(onStorage);
+    // Signed in or out, a token saved or removed, a sign-in renewed or lapsed: here or anywhere else.
+    const offCredentials = onCredentialsChanged(reapply);
 
     // Toolbar button: focus this tab instead of opening another.
     const onMessage = (msg: unknown) => {
@@ -153,6 +163,7 @@
 
     return () => {
       browser.storage.onChanged.removeListener(onStorage);
+      offCredentials();
       browser.runtime.onMessage.removeListener(onMessage);
     };
   });

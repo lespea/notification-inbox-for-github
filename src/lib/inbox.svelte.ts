@@ -3,12 +3,12 @@ import { tick } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { browser } from 'wxt/browser';
 import { ApiError, GitHub, runPool } from './api';
-import { accessKey, accountKey, activeCredential } from './auth';
+import { accessKey, accountKey, type Credential } from './auth';
 import { Enricher, infoKey } from './enrich';
 import { fetchInbox } from './fetch-inbox';
 import { fetchPeek, type Peek } from './peek';
 import { recorder } from './recorder';
-import { tokenSource } from './session';
+import { getCredential, tokenSource } from './session';
 import {
   addOpened,
   addRestored,
@@ -50,6 +50,8 @@ const byNewest = (a: Thread, b: Thread) => b.updated_at.localeCompare(a.updated_
 
 class Inbox {
   settings = $state<Settings>({ ...DEFAULTS });
+  /** The credential in use when the settings were last applied. Never shown: it holds the tokens. */
+  credential = $state.raw<Credential | null>(null);
   items = $state<Record<string, Thread>>({});
   info = $state<Record<string, SubjectInfo>>({});
   selected = new SvelteSet<string>();
@@ -111,7 +113,7 @@ class Inbox {
   /** Every id matching the filters, including collapsed / beyond-cap rows. */
   visibleIds = $derived(this.groups.flatMap((g) => g.items.map((n) => n.id)));
   /** There is a credential: a sign-in (even one that has to be renewed by signing in again) or a pasted token. */
-  hasToken = $derived(activeCredential(this.settings) !== null);
+  hasToken = $derived(this.credential !== null);
 
   #matches(n: Thread): boolean {
     if (this.reasons.size && !this.reasons.has(n.reason)) return false;
@@ -174,7 +176,7 @@ class Inbox {
       this.#restored = restored;
     });
     await this.#openedLoaded;
-    this.applySettings(await getSettings(), true);
+    this.applySettings(await getSettings(), await getCredential(), true);
     setInterval(() => {
       this.now = Date.now();
     }, 60_000);
@@ -189,14 +191,15 @@ class Inbox {
   /** A load asked for while one was in flight (the value is its `full`); it runs once that ends. */
   #queued: boolean | null = null;
 
-  applySettings(s: Settings, first = false) {
+  /** Take the settings and the credential in use as they are stored now, and act on what changed. */
+  applySettings(s: Settings, cred: Credential | null, first = false) {
     const prev = this.settings;
     this.settings = s;
     // What matters is whose notifications these are, not the token string: a sign-in's access token
     // is renewed every few hours, and the list must not be thrown away each time.
-    const cred = activeCredential(s);
+    const before = this.credential;
+    this.credential = cred;
     const account = accountKey(cred);
-    const before = activeCredential(prev);
     const tokenChanged = first || account !== accountKey(before);
     // The same account signed in again (other scopes, or after its sign-in lapsed), or its sign-in
     // has just lapsed: load again, which shows or clears the notice, and fetch state icons afresh.
@@ -347,7 +350,7 @@ class Inbox {
       const err = e as { status?: number; message?: string };
       if (err.status === 401) {
         this.notice =
-          activeCredential(this.settings)?.kind === 'oauth'
+          this.credential?.kind === 'oauth'
             ? { text: 'Your GitHub sign-in has expired or was revoked. ', settingsLink: 'Sign in again', after: '.' }
             : { text: 'GitHub rejected the token (401). ', settingsLink: 'Check settings', after: '.' };
       } else {
@@ -427,7 +430,7 @@ class Inbox {
 
   #pushBadge() {
     if (!this.doneMode && this.settings.showRead && this.truncated) return; // count would be wrong
-    if (this.settings.oauth?.invalid) return; // the badge says "!" (sign in again); leave it
+    if (this.credential?.kind === 'oauth' && this.credential.oauth.invalid) return; // the badge says "!" (sign in again); leave it
     browser.runtime.sendMessage({ type: 'badge', count: this.unreadCount }).catch(() => {});
   }
 
