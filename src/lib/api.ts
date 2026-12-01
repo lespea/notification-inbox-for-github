@@ -2,13 +2,31 @@ import type { Thread } from './types';
 
 const API = 'https://api.github.com';
 
+// Plain fields instead of constructor parameter properties throughout this file: the unit tests
+// load it with Node's type stripping, which only removes syntax and can't emit those.
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
+}
+
+/**
+ * The absolute URL for an API path or URL; throws an ApiError (status 0) unless it is on
+ * api.github.com. The token goes out with every request and some URLs come from response data
+ * (the Link header, `subject.url`), so nothing else may ever reach fetch().
+ */
+function apiUrl(path: string): URL {
+  let url: URL | null = null;
+  try {
+    url = new URL(path, `${API}/`);
+  } catch {}
+  if (!url || url.origin !== API || url.username || url.password) {
+    throw new ApiError(0, `Refusing to send the GitHub token to ${url ? url.origin : 'an invalid URL'}`);
+  }
+  return url;
 }
 
 function linkRel(header: string | null, rel: string): string | null {
@@ -22,27 +40,41 @@ export interface GraphQLResponse<T = unknown> {
 }
 
 export class GitHub {
-  constructor(private readonly token: string) {}
+  readonly #token: string;
 
+  constructor(token: string) {
+    this.#token = token;
+  }
+
+  /** `path` is an API path ("/user") or a full https://api.github.com URL; anything else throws. */
   async req(method: string, path: string, body?: unknown): Promise<Response> {
-    const url = path.startsWith('http') ? path : API + path;
-    const res = await fetch(url, {
+    const url = apiUrl(path);
+    const what = `${method} ${url.pathname}${url.search}`;
+    const res = await fetch(url.href, {
       method,
       cache: 'no-store',
+      // GitHub 301s renamed repos to another api.github.com URL, so redirects are followed. Should
+      // one ever point elsewhere, fetch drops Authorization on the cross-origin hop (Fetch
+      // standard) and the response is refused below.
+      redirect: 'follow',
       headers: {
         Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${this.token}`,
+        Authorization: `Bearer ${this.#token}`,
         'X-GitHub-Api-Version': '2022-11-28',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     });
+    // Where the response came from after redirects (empty for synthetic responses in tests).
+    if (res.url && new URL(res.url).origin !== API) {
+      throw new ApiError(0, `${what}: redirected away from api.github.com`);
+    }
     if (!res.ok) {
       let msg = res.statusText;
       try {
         msg = ((await res.json()) as { message?: string }).message || msg;
       } catch {}
-      throw new ApiError(res.status, `${method} ${url.replace(API, '')}: ${res.status} ${msg}`);
+      throw new ApiError(res.status, `${what}: ${res.status} ${msg}`);
     }
     return res;
   }
@@ -59,7 +91,7 @@ export class GitHub {
 
   /** All notifications, following pagination (the API caps per_page at 50). */
   async listNotifications({ all = false, maxPages = 40 } = {}): Promise<{ items: Thread[]; truncated: boolean }> {
-    let url: string | null = `${API}/notifications?all=${all}&per_page=50`;
+    let url: string | null = `/notifications?all=${all}&per_page=50`;
     const items: Thread[] = [];
     let pages = 0;
     while (url) {
@@ -67,6 +99,7 @@ export class GitHub {
       const res = await this.req('GET', url);
       items.push(...((await res.json()) as Thread[]));
       pages++;
+      // From response data: req() refuses it unless it is an api.github.com URL.
       url = linkRel(res.headers.get('Link'), 'next');
     }
     return { items, truncated: false };
@@ -82,7 +115,7 @@ export class GitHub {
   }
 
   getThread(threadId: string): Promise<Thread> {
-    return this.getJson<Thread>(`${API}/notifications/threads/${threadId}`);
+    return this.getJson<Thread>(`/notifications/threads/${threadId}`);
   }
 
   markRead(threadId: string) {
@@ -110,6 +143,7 @@ export class GitHub {
     return (await this.req('POST', '/graphql', { query })).json();
   }
 
+  /** GET an API path or URL. URLs taken from response data are fine: req() checks the origin. */
   async getJson<T>(url: string): Promise<T> {
     return (await this.req('GET', url)).json();
   }

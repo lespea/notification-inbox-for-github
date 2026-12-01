@@ -136,11 +136,15 @@ e2e *args: build
 
 # Everything CI runs, locally: lint, release checks, and the tests against the fake GitHub
 [doc('Run what CI runs: lint, zip + secret check, reproducible rebuild, fixture tests')]
-ci: zip reproducible smoke-fixtures e2e-fixtures
+ci: zip reproducible unit smoke-fixtures e2e-fixtures
 
 [doc('Rebuild from the AMO source zip in a clean dir and require identical output')]
 reproducible: zip
     mise exec -- scripts/check-reproducible.sh
+
+[doc('Unit tests for the API client and URL helpers (node:test, no build, no network)')]
+unit:
+    {{ pnpm }} exec node --test tests/unit.mjs
 
 [doc('Fast headless-DOM tests against the fake GitHub (every workflow and scenario)')]
 smoke-fixtures: build
