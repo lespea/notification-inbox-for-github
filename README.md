@@ -13,6 +13,15 @@ A replacement for `github.com/notifications` built on the GitHub API:
   github.com directly, or mark read elsewhere, drop out of the list.
 - Done / mark read / unsubscribe update the UI **instantly**. The API call happens in the
   background, and if it fails the row comes back with an error toast.
+- **Undo** for Done and Unsubscribe: the call is sent right away, then a toast offers Undo for 10 s
+  (or press `u`). Undo puts the rows back and keeps them listed (read) until you mark them done
+  again, and resubscribes after an unsubscribe. GitHub has no "undone" state, so they come back in
+  this inbox only, not on github.com.
+- **History** (on by default): every notification the inbox lists is kept in a local, searchable
+  history (`h`, or **History** in the header): search by title, repo, `#number` or author, pick
+  repos, filter by status (in the inbox, done, unsubscribed) and date, and **Restore to inbox** or
+  **Resubscribe** from there. Kept for a year by default (at most about 20,000 threads), per GitHub
+  account.
 - Per-repo "Done" (and, in Mark-read mode, "Mark repo read" and a global "Mark all read". With no
   filters active those are single API calls, bounded by the newest timestamp shown, so anything that
   arrives later stays unread).
@@ -22,11 +31,19 @@ A replacement for `github.com/notifications` built on the GitHub API:
   middle-click opens it in the background.
 - Filter chips (reason, type) and a text filter (title, repo, `#123`).
 - Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background), `x`, `*`, `r`, `R`, `e`, `E`, `m`,
-  `z`/`Z`, `/`, `.`, `?`.
+  `u` (undo), `h` (history), `z`/`Z`, `/`, `.`, `?`.
 - Toolbar badge with the unread count, polled every 2 min (configurable).
 - `github.com/notifications`, the bell and `g n` all redirect to the inbox. Use
   `github.com/notifications?native=1` for GitHub's own page (stays native for that tab; `?native=0`
   undoes it).
+
+## Privacy
+
+The token is kept in the browser's local extension storage and sent only to api.github.com. The
+history is stored on this computer only, in the browser profile (IndexedDB in the extension's own
+storage, which the github.com content script can't read), unencrypted. It holds notification titles,
+including those from private repositories, and is never sent anywhere. Turn it off, change how long
+it is kept, or clear it in the settings; turning it off deletes it.
 
 ## Setup
 
@@ -53,11 +70,14 @@ A replacement for `github.com/notifications` built on the GitHub API:
 ```
 src/
   entrypoints/      background.ts, content.ts (github.com redirect), inbox/, options/
-  components/       RepoGroup, Row, BulkBar, Chips, TypeIcon, HelpDialog
-  lib/              api.ts (REST/GraphQL client), enrich.ts, inbox.svelte.ts (state + actions), …
+  components/       RepoGroup, Row, BulkBar, Chips, TypeIcon, HelpDialog, HistoryView, HistoryRow,
+                    RepoPicker (combobox), HistorySettings
+  lib/              api.ts (REST/GraphQL client), enrich.ts, inbox.svelte.ts (state + actions),
+                    history.ts (IndexedDB store), recorder.ts, history-view.svelte.ts, …
 public/icon.svg
 scripts/lint-addon.sh   Mozilla add-on lint with a two-entry allowlist (see the script)
 tests/unit.mjs          unit tests for the API client and URL helpers (no build, no network)
+tests/history.unit.mjs  unit tests for the history store (on fake-indexeddb)
 tests/smoke.mjs         fast headless-DOM test of the built inbox against live data
 tests/firefox.mjs       real Firefox (WebDriver BiDi) end-to-end test + screenshots
 ```
@@ -85,7 +105,7 @@ just lint      # build + svelte-check + biome + Mozilla add-on linter (strict)
 just fmt       # format everything: biome (code, CSS, HTML, JSON, YAML, Markdown), shfmt, taplo, just
 just smoke     # fast headless-DOM test against your real notifications
 just e2e       # real headless Firefox Developer Edition test + screenshots (--dark, --read, --dev-build)
-just unit      # unit tests for the API client and URL helpers
+just unit      # unit tests for the API client, URL helpers and history store
 just ci        # everything CI runs: lint, zips, reproducible rebuild, tests against a fake GitHub
 just xpi       # unsigned .xpi in dist/ for a permanent Developer Edition install
 just zip       # extension + AMO source zip, then a check that neither contains secrets
@@ -150,8 +170,8 @@ answers at the network layer (WebDriver BiDi), so the pages and the background s
 - **lint + release**: `just zip` (lint, zips, secret check) and `just reproducible` (rebuild from
   the AMO source zip in a clean directory and require byte-identical output); the zips are uploaded
   as an artifact.
-- **unit + smoke**: `just unit` (API client and URL helpers) and `just smoke-fixtures` (all
-  workflows and scenarios).
+- **unit + smoke**: `just unit` (API client, URL helpers, history store) and `just smoke-fixtures`
+  (all workflows and scenarios, one of them without IndexedDB).
 - **e2e**: `just e2e-fixtures` on Firefox release and Developer Edition, light and dark, with
   screenshots uploaded as artifacts.
 
