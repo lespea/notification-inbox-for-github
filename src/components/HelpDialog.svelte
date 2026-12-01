@@ -11,6 +11,17 @@
     return dialog.open;
   }
 
+  /**
+   * A click outside the box closes it. Such a click lands on the dialog element itself (its
+   * backdrop), as does one on the box's own padding, so tell them apart by where it was.
+   */
+  function onClick(e: MouseEvent) {
+    if (e.target !== dialog) return;
+    const box = dialog.getBoundingClientRect();
+    const inside = e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
+    if (!inside) dialog.close();
+  }
+
   const ALL_KEYS: [string[], string][] = [
     [['j', 'k'], 'Next / previous notification'],
     [['J', 'K'], 'Next / previous repo'],
@@ -37,6 +48,7 @@
 
 <dialog
   bind:this={dialog}
+  onclick={onClick}
   class="m-auto rounded-lg border border-line bg-canvas px-6 py-4 text-fg backdrop:bg-black/40"
 >
   <h2 class="mb-3 text-base font-semibold">Keyboard shortcuts</h2>

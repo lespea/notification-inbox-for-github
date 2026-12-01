@@ -466,6 +466,33 @@ const focusedId = await evaluate(`document.querySelector('[data-row][data-focuse
 await key('?');
 step('? opens shortcut help', await evaluate(`!!document.querySelector('dialog[open]')`));
 console.log(`  screenshot: ${await screenshot('help')}`);
+// A click on the dialog itself changes nothing; one outside it (on the backdrop) closes it.
+const clickAt = (x, y) =>
+  send('input.performActions', {
+    context: ctx,
+    actions: [
+      {
+        type: 'pointer',
+        id: 'mouse',
+        parameters: { pointerType: 'mouse' },
+        actions: [
+          { type: 'pointerMove', x: Math.round(x), y: Math.round(y) },
+          { type: 'pointerDown', button: 0 },
+          { type: 'pointerUp', button: 0 },
+        ],
+      },
+    ],
+  });
+const helpBox = JSON.parse(
+  await evaluate(`JSON.stringify(document.querySelector('dialog[open]').getBoundingClientRect())`),
+);
+await clickAt(helpBox.left + 8, helpBox.top + 8); // its padding
+await clickAt(helpBox.left + helpBox.width / 2, helpBox.top + helpBox.height / 2);
+step('a click inside the shortcut help leaves it open', await evaluate(`!!document.querySelector('dialog[open]')`));
+await clickAt(Math.max(2, helpBox.left / 2), helpBox.top + helpBox.height / 2);
+step('a click outside it closes it', await until(`!document.querySelector('dialog[open]')`, 3000));
+await key('?');
+step('(open again for Escape)', await until(`!!document.querySelector('dialog[open]')`, 3000));
 await key('Escape');
 // A button with the keyboard focus keeps Enter for itself (it must not open the focused
 // notification instead); the single-key shortcuts go on working.
