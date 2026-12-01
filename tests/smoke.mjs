@@ -381,6 +381,66 @@ const refresh = async () => {
   await wait(20);
 };
 
+const toastTexts = () => $$('[aria-live] > div').map((t) => t.textContent.trim());
+const hasToast = (re) => toastTexts().some((t) => re.test(t));
+
+// Undo after Done: the rows come back at once, are remembered as restored, and stay after a refresh.
+if (fake) {
+  const doneIds = mutations.filter((m) => m.startsWith('DELETE ')).map((m) => m.split('/').at(-1));
+  const before = rows().length;
+  step(
+    'done offers an Undo toast',
+    !!$('[data-undo]') && hasToast(new RegExp(`^Marked ${doneIds.length} notification\\(s\\) done`)),
+    toastTexts().join(' | '),
+  );
+  await press('u');
+  step(
+    'u puts the rows back at once',
+    doneIds.every((id) => $(`[data-row="${id}"]`)) && rows().length === before + doneIds.length && !$('[data-undo]'),
+  );
+  step(
+    '...remembered as restored',
+    doneIds.every((id) => typeof store[`restored:${id}`] === 'number'),
+  );
+  step('...with a toast saying so', await until(() => hasToast(/^Restored \d+ notification\(s\) to the inbox/)));
+  await refresh();
+  step(
+    '...and they stay listed (read) after a refresh',
+    doneIds.every((id) => $(`[data-row="${id}"]:not([data-unread])`)),
+  );
+  if (idb) {
+    step(
+      'history: restored, no longer done',
+      await untilAsync(async () =>
+        (await Promise.all(doneIds.map(recordOf))).every((r) => r.restoredAt > 0 && r.doneAt === undefined),
+      ),
+    );
+  }
+  // Done again: back where the test was.
+  for (const id of doneIds) await click($(`[data-row="${id}"] button[title^="Done"]`));
+  await wait(50);
+  step(
+    'done again: gone, and forgotten',
+    doneIds.every((id) => !$(`[data-row="${id}"]`) && !(`restored:${id}` in store)) && rows().length === before,
+  );
+
+  // A thread GitHub no longer has by the time of the undo comes back and goes again, with a word why.
+  const goneId = rows()[0].dataset.row;
+  await click($(`[data-row="${goneId}"] button[title^="Done"]`));
+  fake.threads.splice(
+    fake.threads.findIndex((t) => t.id === goneId),
+    1,
+  );
+  await click($$('[data-undo] button').at(-1));
+  step(
+    'undo of a thread GitHub no longer has: dropped again, and the toast says so',
+    (await until(() => hasToast(/GitHub no longer has this notification/))) &&
+      !$(`[data-row="${goneId}"]`) &&
+      !(`restored:${goneId}` in store),
+    toastTexts().join(' | '),
+  );
+}
+
 // A second inbox tab: all this tab sees of it is storage.onChanged.
 if (seed) {
   // The thread the other tab marks done: opened and read, here focused and selected.
@@ -462,6 +522,20 @@ if (fake) {
   );
   intercept = null;
   console.warn = warn;
+
+  // Undo after Unsubscribe: subscribed again (PUT ignored:false, not the DELETE that mutes) and back.
+  await press('Escape');
+  const id = $('[data-focused]').dataset.row;
+  await press('m');
+  await wait(50);
+  step('(unsubscribed: row gone, Undo offered)', !$(`[data-row="${id}"]`) && !!$('[data-undo]'));
+  await click($$('[data-undo] button').at(-1));
+  step(
+    'Undo after Unsubscribe resubscribes and puts the row back',
+    (await until(() => mutations.includes(`PUT /notifications/threads/${id}/subscription {"ignored":false}`))) &&
+      !!$(`[data-row="${id}"]`) &&
+      !mutations.some((m) => m.startsWith(`DELETE /notifications/threads/${id}/subscription`)),
+  );
 }
 
 const groupRead = $$('button[title^="Mark everything in this repo read"]').find((b) => !b.disabled);

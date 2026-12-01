@@ -23,6 +23,7 @@
     [['e'], 'Done (selection or focused)'],
     [['E'], 'Done for whole repo'],
     [['m'], 'Unsubscribe + done'],
+    [['u'], 'Undo the last Done / Unsubscribe (while its toast shows)'],
     [['z', 'Z'], 'Collapse repo / expand all'],
     [['/'], 'Filter'],
     [['.'], 'Refresh'],

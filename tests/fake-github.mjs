@@ -9,8 +9,9 @@
 //   no-discussions  the same minus discussions, so no batch needs the Discussion GraphQL fragment
 //                   (an unused fragment makes GitHub reject the whole query).
 //
-// Like GitHub it is stateful: done (DELETE) removes a thread, mark-read flips `unread`, and every
-// mutating call is recorded in `mutations`. Thread GETs carry an ETag and answer 304 to a matching
+// Like GitHub it is stateful: done (DELETE) takes a thread off the list (it stays readable by id,
+// read, which is what restoring a done thread relies on; remove it from `threads` to make it gone),
+// mark-read flips `unread`, and every mutating call is recorded in `mutations`. Thread GETs carry an ETag and answer 304 to a matching
 // If-None-Match; pass the request headers as handle()'s fourth argument.
 
 export function createFakeGitHub({ now = Date.now(), scenario = 'default' } = {}) {
@@ -165,7 +166,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default' } = {}
     const all = u.searchParams.get('all') === 'true';
     const perPage = Math.min(50, Number(u.searchParams.get('per_page') ?? 50));
     const page = Number(u.searchParams.get('page') ?? 1);
-    const items = threads.filter((t) => all || t.unread).sort(byNewest);
+    const items = threads.filter((t) => !t.done && (all || t.unread)).sort(byNewest);
     const last = Math.max(1, Math.ceil(items.length / perPage));
     const link = (p, rel) => {
       const v = new URL(u);
@@ -241,12 +242,16 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default' } = {}
         return empty(205);
       }
       if (method === 'DELETE') {
-        threads.splice(threads.indexOf(t), 1);
+        t.done = true;
+        t.unread = false;
         return empty(204);
       }
     }
     m = path.match(/^\/notifications\/threads\/(\d+)\/subscription$/);
-    if (m && method === 'PUT') return json({ subscribed: false, ignored: true });
+    if (m && method === 'PUT') {
+      const ignored = JSON.parse(body ?? '{}').ignored === true;
+      return json({ subscribed: !ignored, ignored });
+    }
 
     m = path.match(/^\/repos\/([^/]+\/[^/]+)\/notifications$/);
     if (m && method === 'PUT') {
@@ -275,7 +280,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default' } = {}
 
 /** What the inbox should show for the fake's threads (not injected; used by the tests in Node). */
 export function expectedView(threads, { cap, showRead = false, workflow = 'done' }) {
-  const items = threads.filter((t) => (workflow === 'read' && showRead) || t.unread);
+  const items = threads.filter((t) => !t.done && ((workflow === 'read' && showRead) || t.unread));
   const perRepo = new Map();
   for (const t of items) perRepo.set(t.repository.full_name, (perRepo.get(t.repository.full_name) ?? 0) + 1);
   const unread = items.filter((t) => t.unread).length;

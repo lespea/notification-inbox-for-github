@@ -6,28 +6,26 @@ import type { Thread } from './types';
 export interface InboxFetch {
   items: Thread[];
   truncated: boolean;
-  /** Opened ids GitHub no longer knows about (deleted/inaccessible); safe to forget. */
+  /** Kept ids GitHub no longer knows about (deleted/inaccessible); safe to forget. */
   gone: string[];
 }
 
 export async function fetchInbox(
   gh: GitHub,
   settings: Pick<Settings, 'workflow' | 'showRead'>,
-  opened: OpenedMap,
+  kept: OpenedMap,
 ): Promise<InboxFetch> {
-  if (settings.workflow === 'read') {
-    const showRead = settings.showRead;
-    const r = await gh.listNotifications({ all: showRead, maxPages: showRead ? 10 : 40 });
-    return { ...r, gone: [] };
-  }
+  // Read workflow: unread threads, optionally with the read ones. Done workflow: unread threads.
+  const showRead = settings.workflow === 'read' && settings.showRead;
+  const { items, truncated } = await gh.listNotifications({ all: showRead, maxPages: showRead ? 10 : 40 });
 
-  // Done workflow: unread threads, plus threads opened from the inbox and not marked done yet
-  // (GitHub marked those read when they were opened, so they're not in the unread list). That is
-  // one request per opened thread on every refresh; getThread() makes them conditional, so the
-  // unchanged ones come back 304 from the client's cache and don't use up the rate limit.
-  const { items, truncated } = await gh.listNotifications({ all: false, maxPages: 40 });
+  // Plus the threads the inbox keeps listing until they are marked done (`kept`): in the done
+  // workflow the ones opened from it, and in both workflows the restored ones. GitHub marked them
+  // read, so they're not in the unread list. That is one request per kept thread on every refresh;
+  // getThread() makes them conditional, so the unchanged ones come back 304 from the client's cache
+  // and don't use up the rate limit.
   const have = new Set(items.map((n) => n.id));
-  const missing = Object.keys(opened).filter((id) => !have.has(id));
+  const missing = Object.keys(kept).filter((id) => !have.has(id));
   const gone: string[] = [];
   const extra: Thread[] = [];
   await runPool(

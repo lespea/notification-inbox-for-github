@@ -8,7 +8,14 @@
   import HelpDialog from '../../components/HelpDialog.svelte';
   import RepoGroup from '../../components/RepoGroup.svelte';
   import { inbox } from '../../lib/inbox.svelte';
-  import { getSettings, openedChanges, openSettingsTab, type Settings, setSettings } from '../../lib/settings';
+  import {
+    getSettings,
+    openedChanges,
+    openSettingsTab,
+    restoredChanges,
+    type Settings,
+    setSettings,
+  } from '../../lib/settings';
 
   let help: HelpDialog;
   let filterEl: HTMLInputElement;
@@ -48,6 +55,7 @@
     e: () => inbox.markDone(inbox.targets()),
     E: focusedGroup((r) => inbox.markGroupDone(r)),
     m: () => inbox.unsubscribe(inbox.targets()),
+    u: () => inbox.undo(),
     z: focusedGroup((r) => inbox.toggleCollapse(r)),
     Z: () => inbox.collapsed.clear(),
     '/': () => filterEl.focus(),
@@ -88,6 +96,8 @@
       // Threads opened or marked done in another inbox tab.
       const opened = openedChanges(changes);
       if (opened.length) inbox.syncOpened(opened);
+      const restored = restoredChanges(changes);
+      if (restored.length) inbox.syncRestored(restored);
       if (Object.keys(changes).some((k) => k in inbox.settings)) inbox.applySettings(await getSettings());
     };
     browser.storage.onChanged.addListener(onStorage);
@@ -184,6 +194,12 @@
         {t.kind === 'error' ? 'bg-danger-bg text-danger-fg' : 'bg-subtle'}"
     >
       {t.msg}
+    </div>
+  {/each}
+  {#each inbox.undos as u (u.id)}
+    <div class="flex max-w-[420px] items-center gap-3 rounded-md border border-line bg-subtle px-3.5 py-2 shadow-lg" data-undo>
+      <span class="flex-1">{u.msg}</span>
+      <button type="button" class="btn btn-sm" title="Undo (u)" onclick={() => inbox.undo(u.id)}>Undo</button>
     </div>
   {/each}
 </div>

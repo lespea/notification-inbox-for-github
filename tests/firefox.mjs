@@ -152,7 +152,8 @@ const requestBody = async (id) => {
 handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
   if (!isBlocked) return;
   if (netFake) {
-    const body = request.method === 'GET' ? null : await requestBody(request.request);
+    // A body-less PATCH/DELETE has no request data to collect.
+    const body = request.method === 'GET' ? null : await requestBody(request.request).catch(() => null);
     const r = netFake.handle(request.method, request.url, body, request.headers);
     await send('network.provideResponse', {
       request: request.request,
@@ -333,15 +334,17 @@ const openedKeys = async () =>
   );
 
 await goExt('inbox.html');
-// In-page guard (second layer): record mutating API calls instead of sending them.
+// In-page guard (second layer): record mutating API calls instead of sending them. With fixtures
+// they are recorded and then passed on to the fake GitHub (the network layer answers every request
+// there), so what the inbox does round-trips like it would against GitHub.
 const mutationGuard = `(() => {
   const real = window.fetch.bind(window);
   window.__mutations = [];
   window.fetch = (url, opts = {}) => {
     const m = opts.method ?? 'GET';
     if (m === 'GET' || String(url).endsWith('/graphql')) return real(url, opts);
-    window.__mutations.push(m + ' ' + String(url).replace('https://api.github.com', ''));
-    return Promise.resolve(new Response(null, { status: 205 }));
+    window.__mutations.push(m + ' ' + String(url).replace('https://api.github.com', '') + (opts.body ? ' ' + opts.body : ''));
+    return ${fixtures} ? real(url, opts) : Promise.resolve(new Response(null, { status: 205 }));
   };
   return true;
 })()`;
@@ -467,6 +470,66 @@ if (doneId) {
       `!document.querySelector('[data-row="${doneId}"]') && window.__mutations.includes('DELETE /notifications/threads/${doneId}')`,
     ),
   );
+}
+
+/** Reload the page and wait for the new document (not the old one, still 'complete' while unloading). */
+const reloadPage = async () => {
+  await evaluate(`(window.__old = true, location.reload(), true)`);
+  for (let i = 0; i < 100; i++, await wait(100)) {
+    try {
+      if ((await evaluate(`!window.__old && document.readyState === 'complete'`)) && (await urlOf()).startsWith(BASE))
+        return;
+    } catch {}
+  }
+  throw new Error('reload timed out');
+};
+const storageKeys = async (prefix) =>
+  JSON.parse(
+    await evaluate(
+      `browser.storage.local.get(null).then((all) => JSON.stringify(Object.keys(all).filter((k) => k.startsWith(${JSON.stringify(prefix)})).sort()))`,
+    ),
+  );
+const rowSel = (id, extra = '') => `!!document.querySelector('[data-row="${id}"]${extra}')`;
+
+// Undo: the row comes back at once, is remembered, and is still there after a reload.
+if (fixtures && doneId) {
+  step('Done offers an Undo toast', await until(`!!document.querySelector('[data-undo]')`, 5000));
+  await key('u');
+  step('u puts the row back', await until(rowSel(doneId), 5000));
+  step('...remembered as restored', (await storageKeys('restored:')).includes(`restored:${doneId}`));
+  await until(`document.body.textContent.includes('to the inbox')`, 5000);
+  await reloadPage();
+  await evaluate(mutationGuard);
+  step(
+    '...and still listed (read) after a reload',
+    (await until(rowSel(doneId), 15_000)) && (await evaluate(rowSel(doneId, ':not([data-unread])'))),
+  );
+  // Done again, from its own button: gone and forgotten.
+  await evaluate(`(document.querySelector('[data-row="${doneId}"] button[title^="Done"]').click(), true)`);
+  step(
+    'done again: gone and forgotten',
+    (await until(`!document.querySelector('[data-row="${doneId}"]')`, 5000)) &&
+      (await until(`browser.storage.local.get('restored:${doneId}').then((r) => !('restored:${doneId}' in r))`, 5000)),
+  );
+
+  // Undo after Unsubscribe subscribes again: PUT ignored:false, never the DELETE that mutes.
+  const unsubId = await evaluate(`document.querySelector('[data-row][data-focused]')?.dataset.row ?? ''`);
+  await key('m');
+  await until(`!document.querySelector('[data-row="${unsubId}"]')`, 5000);
+  await evaluate(`([...document.querySelectorAll('[data-undo] button')].at(-1).click(), true)`);
+  step(
+    'Undo after Unsubscribe resubscribes and puts the row back',
+    (await until(
+      `window.__mutations.includes('PUT /notifications/threads/${unsubId}/subscription {"ignored":false}')`,
+      5000,
+    )) &&
+      (await until(rowSel(unsubId), 5000)) &&
+      !(await evaluate(
+        `window.__mutations.some((m) => m.startsWith('DELETE /notifications/threads/${unsubId}/subscription'))`,
+      )),
+  );
+  await evaluate(`(document.querySelector('[data-row="${unsubId}"] button[title^="Done"]').click(), true)`);
+  await until(`!document.querySelector('[data-row="${unsubId}"]')`, 5000);
 }
 
 // Two inbox tabs at once (routine: the github.com redirect turns whatever tab you are in into one).
@@ -643,7 +706,11 @@ step('about:addons shows the settings under Preferences', prefsShown);
 await wait(1500);
 console.log(`  screenshot: ${await screenshot('addons-preferences')}`);
 
-console.log('\nintercepted by in-page guard (not sent):');
+console.log(
+  fixtures
+    ? '\nrecorded by the in-page guard (then answered by the fake):'
+    : '\nintercepted by in-page guard (not sent):',
+);
 for (const m of recorded) console.log(`  ${m}`);
 console.log('blocked at network level:', blocked.length ? blocked : 'none');
 ws.close();

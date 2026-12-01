@@ -320,6 +320,21 @@ test('markDone() forgets the cached thread', async () => {
   assert.deepEqual(sentEtags(), [undefined, undefined, undefined]);
 });
 
+test('unsubscribe() ignores the thread and resubscribe() takes that back (no DELETE: that mutes)', async () => {
+  const sent = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    sent.push(`${opts.method} ${String(url).replace(API, '')} ${opts.body}`);
+    return json({}, 200);
+  };
+  const gh = new GitHub(TOKEN);
+  await gh.unsubscribe('7');
+  await gh.resubscribe('7');
+  assert.deepEqual(sent, [
+    'PUT /notifications/threads/7/subscription {"ignored":true}',
+    'PUT /notifications/threads/7/subscription {"ignored":false}',
+  ]);
+});
+
 for (const status of [404, 410]) {
   test(`a ${status} forgets the cached thread`, async () => {
     replies.push(

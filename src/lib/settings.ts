@@ -134,3 +134,45 @@ export function openedChanges(changes: Record<string, { newValue?: unknown }>): 
       at: typeof newValue === 'number' ? newValue : undefined,
     }));
 }
+
+// ---------------------------------------------------------------- restored (both workflows)
+
+/**
+ * Threads put back into the inbox (Undo after Done / Unsubscribe, or "Restore to inbox" in the
+ * history), listed read or not until they are marked done: `restored:<thread id>` -> ms timestamp,
+ * one key per thread like the opened ones. Kept apart from those because the read workflow lists
+ * restored threads but not opened ones. Same expiry as opened threads.
+ */
+const RESTORED_PREFIX = 'restored:';
+
+/** The restored threads; expired entries are deleted from storage. */
+export async function loadRestored(): Promise<OpenedMap> {
+  const all = await browser.storage.local.get(null);
+  const map: OpenedMap = {};
+  const expired: string[] = [];
+  for (const [key, at] of Object.entries(all)) {
+    if (!key.startsWith(RESTORED_PREFIX)) continue;
+    if (isFresh(at)) map[key.slice(RESTORED_PREFIX.length)] = at;
+    else expired.push(key);
+  }
+  if (expired.length) await browser.storage.local.remove(expired);
+  return map;
+}
+
+export function addRestored(ids: string[], at: number): Promise<void> {
+  return browser.storage.local.set(Object.fromEntries(ids.map((id) => [RESTORED_PREFIX + id, at])));
+}
+
+export function removeRestored(ids: string[]): Promise<void> {
+  return browser.storage.local.remove(ids.map((id) => RESTORED_PREFIX + id));
+}
+
+/** The restored-thread changes in a storage.onChanged event, like openedChanges(). */
+export function restoredChanges(changes: Record<string, { newValue?: unknown }>): OpenedChange[] {
+  return Object.entries(changes)
+    .filter(([key]) => key.startsWith(RESTORED_PREFIX))
+    .map(([key, { newValue }]) => ({
+      id: key.slice(RESTORED_PREFIX.length),
+      at: typeof newValue === 'number' ? newValue : undefined,
+    }));
+}

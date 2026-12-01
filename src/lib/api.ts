@@ -251,6 +251,14 @@ export class GitHub {
     return this.req('PUT', `/notifications/threads/${threadId}/subscription`, { ignored: true });
   }
 
+  /**
+   * Takes unsubscribe() back: "Set a thread subscription" with `ignored: false` subscribes to a
+   * thread that was ignored. (DELETE on the subscription is not the undo; that one mutes the thread.)
+   */
+  resubscribe(threadId: string) {
+    return this.req('PUT', `/notifications/threads/${threadId}/subscription`, { ignored: false });
+  }
+
   /** Marks every notification in the repo updated at or before `lastReadAt` as read. */
   markRepoRead(fullName: string, lastReadAt: string) {
     return this.req('PUT', `/repos/${fullName}/notifications`, { last_read_at: lastReadAt });

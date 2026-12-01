@@ -2,19 +2,22 @@
 import { tick } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { browser } from 'wxt/browser';
-import { GitHub, runPool } from './api';
+import { ApiError, GitHub, runPool } from './api';
 import { Enricher, infoKey } from './enrich';
 import { fetchInbox } from './fetch-inbox';
 import { recorder } from './recorder';
 import {
   addOpened,
+  addRestored,
   DEFAULTS,
   getSettings,
   loadOpened,
+  loadRestored,
   OPENED_TTL_MS,
   type OpenedChange,
   type OpenedMap,
   removeOpened,
+  removeRestored,
   type Settings,
 } from './settings';
 import type { RepoGroup, SubjectInfo, Thread } from './types';
@@ -22,6 +25,12 @@ import { latestCommentUrl, subjectHtmlUrl, subjectNumber } from './urls';
 
 export type Notice = { text: string; settingsLink?: string; after?: string };
 export type Toast = { id: number; msg: string; kind: 'info' | 'error' };
+/** A Done / Unsubscribe that can still be taken back: the threads it removed (only those that worked). */
+export type Undo = { id: number; msg: string; kind: 'done' | 'unsubscribe'; items: Thread[]; gh: GitHub };
+
+/** How long a Done / Unsubscribe can be undone (its toast shows that long). */
+const UNDO_MS = 10_000;
+const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 410);
 
 const byNewest = (a: Thread, b: Thread) => b.updated_at.localeCompare(a.updated_at);
 
@@ -42,6 +51,8 @@ class Inbox {
   status = $state('');
   notice = $state<Notice | null>(null);
   toasts = $state<Toast[]>([]);
+  /** Actions that can still be undone, oldest first; `u` takes back the newest. */
+  undos = $state.raw<Undo[]>([]);
   /** Ticks every minute so relative times re-render. */
   now = $state(Date.now());
 
@@ -54,6 +65,13 @@ class Inbox {
    * storage, which other inbox tabs change too; syncOpened() keeps it current.
    */
   #opened: OpenedMap = {};
+  /**
+   * Both workflows: threads put back by Undo or from the history, listed until marked done. Like
+   * #opened, a copy of storage that syncRestored() keeps current.
+   */
+  #restored: OpenedMap = {};
+  /** Thread id -> when this tab restored it: a fetch that started before then doesn't list it yet. */
+  #restoredSince = new Map<string, number>();
   /** Settles once #opened is loaded from storage. */
   #openedLoaded: Promise<void> = Promise.resolve();
   #lastSelectId: string | null = null;
@@ -131,8 +149,9 @@ class Inbox {
   // ------------------------------------------------------------ loading
 
   async init() {
-    this.#openedLoaded = loadOpened().then((map) => {
-      this.#opened = map;
+    this.#openedLoaded = Promise.all([loadOpened(), loadRestored()]).then(([opened, restored]) => {
+      this.#opened = opened;
+      this.#restored = restored;
     });
     await this.#openedLoaded;
     this.applySettings(await getSettings(), true);
@@ -225,22 +244,32 @@ class Inbox {
   /** One fetch under the current settings. False if it failed or the settings changed under it. */
   async #fetch(gh: GitHub, full: boolean): Promise<boolean> {
     const epoch = this.#epoch;
+    const started = Date.now();
     this.status = 'Loading…';
     try {
-      const { items, truncated, gone } = await fetchInbox(gh, this.settings, this.#opened);
+      const { items, truncated, gone } = await fetchInbox(gh, this.settings, this.#kept());
       if (epoch !== this.#epoch) return false;
       if (gone.length) this.#forgetOpened(gone);
+      const listsRead = !this.doneMode && this.settings.showRead;
       const next: Record<string, Thread> = {};
       for (const n of items) {
-        // Done workflow: a read thread is listed only while it's remembered as opened. Skip one
-        // that was forgotten (marked done in another tab) while this fetch was in flight.
-        if (this.doneMode && !n.unread && !(n.id in this.#opened)) continue;
+        // Unless read threads are listed anyway, a read thread is listed only while it's kept
+        // (opened or restored). Skip one that was forgotten (marked done in another tab) while
+        // this fetch was in flight.
+        if (!n.unread && !listsRead && !this.#isKept(n.id)) continue;
         const lr = this.#localRead.get(n.id);
         if (lr && n.unread) {
           if (n.updated_at <= lr) n.unread = false;
           else this.#localRead.delete(n.id); // new activity since we read it
         }
         next[n.id] = n;
+      }
+      // Restored while this fetch was in flight: not asked for, but listed until marked done.
+      for (const [id, at] of this.#restoredSince) {
+        if (at < started) this.#restoredSince.delete(id);
+        else if (!(id in next) && this.items[id] && this.#isKept(id)) {
+          next[id] = $state.snapshot(this.items[id]) as Thread;
+        }
       }
       if (full) {
         for (const id of this.#localRead.keys()) if (!(id in next)) this.#localRead.delete(id);
@@ -282,10 +311,23 @@ class Inbox {
     }
   }
 
+  /** The threads listed even when read: opened ones (done workflow) and restored ones. */
+  #kept(): OpenedMap {
+    return this.doneMode ? { ...this.#opened, ...this.#restored } : this.#restored;
+  }
+
+  #isKept(id: string): boolean {
+    return id in this.#restored || (this.doneMode && id in this.#opened);
+  }
+
+  /** Forget opened and restored threads (marked done, or GitHub no longer has them). */
   #forgetOpened(ids: string[]) {
     const known = ids.filter((id) => id in this.#opened);
     for (const id of known) delete this.#opened[id];
     if (known.length) removeOpened(known);
+    const restored = ids.filter((id) => id in this.#restored);
+    for (const id of restored) delete this.#restored[id];
+    if (restored.length) removeRestored(restored);
   }
 
   /**
@@ -307,10 +349,33 @@ class Inbox {
         // is an entry that merely expired; a thread that is unread again still belongs here.
         const expired = this.#opened[id] <= cutoff;
         delete this.#opened[id];
-        if (this.doneMode && !(expired && this.items[id]?.unread)) drop.push(id);
+        if (this.doneMode && !(id in this.#restored) && !(expired && this.items[id]?.unread)) drop.push(id);
       }
     }
     this.#dropRows(drop);
+  }
+
+  /** Restored threads changed in storage: like syncOpened(), in both workflows. */
+  async syncRestored(changes: OpenedChange[]) {
+    await this.#openedLoaded;
+    const cutoff = Date.now() - OPENED_TTL_MS;
+    const drop: string[] = [];
+    let missing = false;
+    for (const { id, at } of changes) {
+      if (at !== undefined) {
+        // Restored in another tab (or this one, which has done all this already).
+        if (this.#restored[id] === at) continue;
+        this.#restored[id] = at;
+        if (!(id in this.items)) missing = true;
+      } else if (id in this.#restored) {
+        // Forgotten in another tab: marked done there, or GitHub no longer has it.
+        const expired = this.#restored[id] <= cutoff;
+        delete this.#restored[id];
+        if (!this.#isKept(id) && !(expired && this.items[id]?.unread)) drop.push(id);
+      }
+    }
+    this.#dropRows(drop);
+    if (missing) this.load(false);
   }
 
   #pushBadge() {
@@ -487,6 +552,7 @@ class Inbox {
       worked.map((n) => n.id),
       'done',
     );
+    if (worked.length) this.#offerUndo('done', worked, gh, `Marked ${worked.length} notification(s) done`);
   }
 
   markGroupDone(repo: string) {
@@ -509,8 +575,137 @@ class Inbox {
       done.map((n) => n.id),
       'unsubscribed',
     );
-    // Failures have their own (error) toast; only claim what worked.
-    if (done.length) this.toast(`Unsubscribed from ${done.length} thread(s)`);
+    // Failures have their own (error) toast; only claim (and offer to undo) what worked.
+    if (done.length) this.#offerUndo('unsubscribe', done, gh, `Unsubscribed from ${done.length} thread(s)`);
+  }
+
+  // ------------------------------------------------------------ undo / restore
+
+  /**
+   * Every Done / Unsubscribe gets its own toast with an Undo button, for UNDO_MS. Several in a row
+   * are each undoable while their toast shows; `u` takes back the newest.
+   */
+  #offerUndo(kind: Undo['kind'], items: Thread[], gh: GitHub, msg: string) {
+    const id = ++this.#toastId;
+    this.undos = [...this.undos, { id, msg, kind, items, gh }];
+    setTimeout(() => {
+      this.undos = this.undos.filter((u) => u.id !== id);
+    }, UNDO_MS);
+  }
+
+  /** Take back a Done / Unsubscribe (by toast id; the newest if none is given). */
+  async undo(id?: number) {
+    const u = id === undefined ? this.undos.at(-1) : this.undos.find((x) => x.id === id);
+    if (!u) return;
+    this.undos = this.undos.filter((x) => x !== u);
+    if (u.gh !== this.#gh) {
+      this.toast("Can't undo: the GitHub token changed since", 'error');
+      return;
+    }
+    await this.#restore(u.gh, u.items, u.kind === 'unsubscribe');
+  }
+
+  /** Remember threads as restored (both workflows): listed, read or not, until marked done. */
+  #keep(ids: string[]) {
+    const at = Date.now();
+    for (const id of ids) {
+      this.#restored[id] = at;
+      this.#restoredSince.set(id, at);
+    }
+    addRestored(ids, at).catch((e) => console.warn(e));
+    recorder.stamp(ids, 'restored');
+  }
+
+  /**
+   * Put threads that were marked done back into the inbox, at once, and remember them. GitHub has
+   * no "undone": the thread stays read and done there and comes back in this inbox only. Then ask
+   * GitHub for each one: a thread it no longer has (404/410) is dropped again.
+   */
+  async #restore(gh: GitHub, threads: Thread[], resubscribe: boolean) {
+    const ids = threads.map((n) => n.id);
+    this.#keep(ids);
+    // GitHub marked them read along with done.
+    for (const n of threads) if (!(n.id in this.items)) this.items[n.id] = { ...n, unread: false };
+    this.#pushBadge();
+    let failedSub: Thread[] = [];
+    if (resubscribe) {
+      failedSub = await runPool(threads, (n) => gh.resubscribe(n.id));
+      recorder.stamp(
+        ids.filter((id) => !failedSub.some((n) => n.id === id)),
+        'resubscribed',
+      );
+    }
+    const gone: string[] = [];
+    await runPool(
+      threads,
+      async (n) => {
+        try {
+          const fresh = await gh.getThread(n.id);
+          if (gh === this.#gh && this.items[n.id]) this.items[n.id] = fresh;
+        } catch (e) {
+          if (isGone(e)) gone.push(n.id);
+          // Anything else: the next refresh asks again.
+        }
+      },
+      6,
+    );
+    if (gh !== this.#gh) return;
+    if (gone.length) {
+      this.#forgetOpened(gone);
+      this.#dropRows(gone);
+      this.toast(this.#goneMsg(gone.length), 'error');
+    }
+    if (failedSub.length) this.toast(`Couldn't resubscribe to ${failedSub.length} thread(s)`, 'error');
+    const back = threads.length - gone.length;
+    if (back) this.toast(`Restored ${back} notification(s) to the inbox`);
+  }
+
+  #goneMsg(n: number) {
+    const history = this.settings.historyEnabled;
+    if (n === 1) {
+      return `GitHub no longer has this notification.${history ? ' It stays in the history, and its link still works.' : ''}`;
+    }
+    return `GitHub no longer has ${n} of these notifications.${history ? ' They stay in the history, and their links still work.' : ''}`;
+  }
+
+  /**
+   * "Restore to inbox" from the history: fetch the thread by id (GitHub may no longer have it) and
+   * list it again until it is marked done. Resolves to whether it is in the inbox now.
+   */
+  async restoreFromHistory(id: string): Promise<boolean> {
+    const gh = this.#gh;
+    if (!gh) return false;
+    if (id in this.items) return true;
+    let n: Thread;
+    try {
+      n = await gh.getThread(id);
+    } catch (e) {
+      console.warn(e);
+      this.toast(isGone(e) ? this.#goneMsg(1) : `Couldn't restore: ${(e as Error).message}`, 'error');
+      return false;
+    }
+    if (gh !== this.#gh) return false;
+    this.#keep([id]);
+    this.items[id] = n;
+    this.#pushBadge();
+    this.toast('Restored to the inbox');
+    return true;
+  }
+
+  /** Subscribe again to a thread unsubscribed from (Unsubscribe's counterpart; not a mute). */
+  async resubscribe(id: string): Promise<boolean> {
+    const gh = this.#gh;
+    if (!gh) return false;
+    try {
+      await gh.resubscribe(id);
+    } catch (e) {
+      console.warn(e);
+      this.toast(`Couldn't resubscribe: ${(e as Error).message}`, 'error');
+      return false;
+    }
+    recorder.stamp([id], 'resubscribed');
+    this.toast('Subscribed to the thread again');
+    return true;
   }
 
   async open(id: string, background: boolean) {
