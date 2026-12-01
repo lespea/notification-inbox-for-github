@@ -6,7 +6,9 @@
   import BulkBar from '../../components/BulkBar.svelte';
   import Chips from '../../components/Chips.svelte';
   import HelpDialog from '../../components/HelpDialog.svelte';
+  import HistoryView from '../../components/HistoryView.svelte';
   import RepoGroup from '../../components/RepoGroup.svelte';
+  import { historyView } from '../../lib/history-view.svelte';
   import { inbox } from '../../lib/inbox.svelte';
   import {
     getSettings,
@@ -18,7 +20,14 @@
   } from '../../lib/settings';
 
   let help: HelpDialog;
-  let filterEl: HTMLInputElement;
+  let filterEl: HTMLInputElement | undefined = $state();
+  let historyEl: HistoryView | undefined = $state();
+  /** The History view instead of the inbox (never while the history is turned off). */
+  const showingHistory = $derived(historyView.showing && inbox.settings.historyEnabled);
+  function toggleHistory() {
+    if (showingHistory) historyView.close();
+    else if (inbox.settings.historyEnabled) historyView.open();
+  }
   // The select-all bar sticks just below the header, whose height depends on text size and wrapping.
   let headerH = $state(53);
   $effect(() => {
@@ -58,10 +67,29 @@
     u: () => inbox.undo(),
     z: focusedGroup((r) => inbox.toggleCollapse(r)),
     Z: () => inbox.collapsed.clear(),
-    '/': () => filterEl.focus(),
+    '/': () => filterEl?.focus(),
     '.': () => inbox.load(true),
     '?': () => help.open(),
     Escape: () => inbox.selected.clear(),
+    h: toggleHistory,
+  };
+
+  /** In the History view: navigation only, none of the inbox's actions on hidden rows. */
+  const openFocused = (background: boolean) => {
+    const rec = historyView.focused();
+    if (rec) historyView.openRecord(rec, background);
+  };
+  const HISTORY_KEYS: Record<string, () => unknown> = {
+    j: () => historyView.moveFocus(1),
+    k: () => historyView.moveFocus(-1),
+    ArrowDown: () => historyView.moveFocus(1),
+    ArrowUp: () => historyView.moveFocus(-1),
+    Enter: () => openFocused(false),
+    o: () => openFocused(true),
+    u: () => inbox.undo(),
+    '/': () => historyEl?.focusSearch(),
+    '?': () => help.open(),
+    h: toggleHistory,
   };
 
   function onKeydown(e: KeyboardEvent) {
@@ -73,7 +101,7 @@
     if (e.ctrlKey || e.metaKey || e.altKey || help.isOpen()) return;
     // Enter on a focused link or button activates that control, as it does everywhere else.
     if (e.key === 'Enter' && t instanceof Element && t.closest('a, button')) return;
-    const fn = KEYS[e.key];
+    const fn = (showingHistory ? HISTORY_KEYS : KEYS)[e.key];
     if (fn) {
       e.preventDefault();
       fn();
@@ -133,33 +161,44 @@
     <h1 class="text-base font-semibold">Notifications</h1>
     {#if inbox.all.length}<span class="pill">{inbox.count}</span>{/if}
   </div>
-  <input
-    bind:this={filterEl}
-    bind:value={inbox.filterText}
-    type="search"
-    class="field max-w-[520px] min-w-[200px] flex-1"
-    placeholder="Filter title / repo / #number   ( / )"
-    autocomplete="off"
-  />
-  {#if !inbox.doneMode}
-    <label class="flex cursor-pointer items-center gap-1 text-muted select-none">
-      <input type="checkbox" checked={inbox.settings.showRead} onchange={(e) => setShowRead(e.currentTarget.checked)} />
-      Show read
-    </label>
+  {#if showingHistory}
+    <h2 class="text-base font-semibold text-muted">/ History</h2>
+  {:else}
+    <input
+      bind:this={filterEl}
+      bind:value={inbox.filterText}
+      type="search"
+      class="field max-w-[520px] min-w-[200px] flex-1"
+      placeholder="Filter title / repo / #number   ( / )"
+      autocomplete="off"
+    />
+    {#if !inbox.doneMode}
+      <label class="flex cursor-pointer items-center gap-1 text-muted select-none">
+        <input type="checkbox" checked={inbox.settings.showRead} onchange={(e) => setShowRead(e.currentTarget.checked)} />
+        Show read
+      </label>
+    {/if}
+    <button type="button" class="icon-btn border-line bg-canvas" title="Refresh (.)" onclick={() => inbox.load(true)}>
+      <Sync class="size-4 {inbox.loading ? 'animate-spin' : ''}" />
+    </button>
+    <span class="text-xs text-muted">{inbox.status}</span>
   {/if}
-  <button type="button" class="icon-btn border-line bg-canvas" title="Refresh (.)" onclick={() => inbox.load(true)}>
-    <Sync class="size-4 {inbox.loading ? 'animate-spin' : ''}" />
-  </button>
-  <span class="text-xs text-muted">{inbox.status}</span>
   <nav class="ml-auto flex items-center gap-3.5 text-[0.875rem]">
+    {#if inbox.settings.historyEnabled}
+      <button type="button" class="link-btn" data-nav-history onclick={toggleHistory}
+        >{showingHistory ? 'Inbox' : 'History'} <kbd>h</kbd></button
+      >
+    {/if}
     <button type="button" class="link-btn" title="Keyboard shortcuts" onclick={() => help.open()}>Shortcuts <kbd>?</kbd></button>
     <a href="https://github.com/notifications?native=1" title="GitHub's own page (no redirect for this tab)">GitHub view</a>
     <button type="button" class="link-btn" onclick={openSettings}>Settings</button>
   </nav>
 </header>
 
-<Chips />
-<BulkBar />
+{#if !showingHistory}
+  <Chips />
+  <BulkBar />
+{/if}
 
 {#if inbox.notice}
   <div class="mx-5 mt-3 rounded-md border border-line bg-subtle px-3.5 py-2.5">
@@ -169,6 +208,9 @@
   </div>
 {/if}
 
+{#if showingHistory}
+  <HistoryView bind:this={historyEl} />
+{:else}
 <main class="max-w-7xl px-5 pt-3 pb-20 max-md:px-3">
   {#each inbox.groups as g (g.repo)}
     <RepoGroup {g} />
@@ -186,6 +228,7 @@
     {/if}
   {/each}
 </main>
+{/if}
 
 <div class="fixed right-5 bottom-5 z-20 flex flex-col gap-2" aria-live="polite">
   {#each inbox.toasts as t (t.id)}

@@ -384,6 +384,8 @@ const refresh = async () => {
 const toastTexts = () => $$('[aria-live] > div').map((t) => t.textContent.trim());
 const hasToast = (re) => toastTexts().some((t) => re.test(t));
 
+let goneId = null; // a thread GitHub no longer has (set below)
+
 // Undo after Done: the rows come back at once, are remembered as restored, and stay after a refresh.
 if (fake) {
   const doneIds = mutations.filter((m) => m.startsWith('DELETE ')).map((m) => m.split('/').at(-1));
@@ -425,7 +427,7 @@ if (fake) {
   );
 
   // A thread GitHub no longer has by the time of the undo comes back and goes again, with a word why.
-  const goneId = rows()[0].dataset.row;
+  goneId = rows()[0].dataset.row;
   await click($(`[data-row="${goneId}"] button[title^="Done"]`));
   fake.threads.splice(
     fake.threads.findIndex((t) => t.id === goneId),
@@ -536,6 +538,178 @@ if (fake) {
       !!$(`[data-row="${id}"]`) &&
       !mutations.some((m) => m.startsWith(`DELETE /notifications/threads/${id}/subscription`)),
   );
+}
+
+// The History view: every recorded thread, searchable, and a way back into the inbox.
+const historyRows = () => $$('[data-history-row]');
+const historyIds = () => historyRows().map((r) => r.dataset.historyRow);
+const type = async (el, value) => {
+  el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(300); // the search waits for a pause in typing
+};
+const keyOn = async (el, key) => {
+  el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  await wait(20);
+};
+const choose = async (label, value) => {
+  const select = $(`[data-history] select[aria-label="${label}"]`);
+  select.value = value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  await wait(50);
+};
+if (fake && idb) {
+  await press('Escape');
+  const inboxRows = rows().length;
+  const sent = mutations.length;
+  await press('h');
+  const recs = await historyRecords();
+  const newestFirst = [...recs]
+    .sort((a, b) => b.lastSeen - a.lastSeen || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
+    .map((r) => r.id);
+  step(
+    'h opens the History view: every recorded thread, most recently seen first',
+    (await until(() => historyRows().length > 0)) && rows().length === 0 && historyIds().join() === newestFirst.join(),
+    `${historyRows().length} rows, ${recs.length} records`,
+  );
+  const tokio = historyRows().find((r) => r.textContent.includes('Bump tokio'));
+  step(
+    'history rows show repo, number, reason, author and status',
+    ['acme/rocket', '#99', 'Watching', 'user99'].every((t) => tokio?.textContent.includes(t)) &&
+      !!tokio.querySelector('.text-merged') &&
+      tokio.querySelector('a').href === 'https://github.com/acme/rocket/pull/99',
+    tokio?.textContent.replace(/\s+/g, ' '),
+  );
+  await press('j');
+  await press('j');
+  step('j moves the focus in the history', $('[data-history-row][data-focused]') === historyRows()[1]);
+  for (const k of ['e', 'E', 'm', 'r', 'R', 'x', '*']) await press(k);
+  step('inbox actions do nothing in the History view', mutations.length === sent);
+  await press('Enter');
+  step(
+    'Enter opens the focused thread',
+    mutations.length === sent + 1 && mutations.at(-1).startsWith(`TAB ${historyRows()[1].querySelector('a').href}`),
+  );
+
+  const search = $('[data-history] input[type=search]');
+  await press('/');
+  step('/ focuses the history search', document.activeElement === search);
+  search.blur();
+  await type(search, 'TOKIO');
+  step('search: title', historyIds().join() === tokio.dataset.historyRow);
+  await type(search, 'user99 rocket');
+  step('search: author and repo, every word', historyIds().join() === tokio.dataset.historyRow);
+  await type(search, '#101');
+  step('search: #number', historyRows().length === 1 && historyRows()[0].textContent.includes('Crash on startup'));
+  await type(search, 'zzzz-nothing');
+  step(
+    'search: nothing matches',
+    !historyRows().length && /Nothing in the history matches/.test($('[data-history]').textContent),
+  );
+  await type(search, '');
+
+  // Repo picker: a combobox with autocomplete over the repos in the history.
+  const combo = $('[data-history] input[role=combobox]');
+  const options = () => $$('[role=listbox] [role=option]').map((o) => o.textContent.trim());
+  combo.focus();
+  await type(combo, 'o');
+  step(
+    'repo picker suggests the matching repos',
+    combo.getAttribute('aria-expanded') === 'true' &&
+      [...options()].sort().join() === 'acme/docs,acme/rocket,octo/tiny',
+    options().join(),
+  );
+  await type(combo, 'tin');
+  await keyOn(combo, 'Enter');
+  const onlyRepo = (repo) => historyRows().length > 0 && historyRows().every((r) => r.textContent.includes(repo));
+  step(
+    'typing and Enter picks a repo: a chip, and only its threads',
+    !!$('button[aria-label="Remove octo/tiny"]') && onlyRepo('octo/tiny') && combo.value === '',
+  );
+  await keyOn(combo, 'ArrowDown');
+  await keyOn(combo, 'ArrowDown');
+  const second = options()[1];
+  step(
+    'arrow keys move through the options (aria-activedescendant follows)',
+    $(`#${CSS.escape(combo.getAttribute('aria-activedescendant'))}`)?.textContent.trim() === second &&
+      !options().includes('octo/tiny'),
+    second,
+  );
+  $$('[role=option]')
+    .find((o) => o.textContent.trim() === 'acme/docs')
+    .dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  await wait(50);
+  step(
+    'clicking an option picks it too',
+    !!$('button[aria-label="Remove acme/docs"]') &&
+      historyRows().every((r) => /octo\/tiny|acme\/docs/.test(r.textContent)) &&
+      historyRows().some((r) => r.textContent.includes('acme/docs')),
+  );
+  await keyOn(combo, 'Backspace');
+  step(
+    'Backspace in the empty box removes the last chip',
+    !$('button[aria-label="Remove acme/docs"]') && onlyRepo('octo/tiny'),
+  );
+  await click($('button[aria-label="Remove octo/tiny"]'));
+  step('removing the last chip shows every repo again', historyRows().length === recs.length);
+  await keyOn(combo, 'Escape');
+  combo.blur();
+
+  // Status filter, then the row actions.
+  await choose('Status', 'done');
+  const doneRows = historyRows();
+  step(
+    'status filter: done',
+    doneRows.length > 0 && doneRows.every((r) => r.dataset.disposition === 'done'),
+    `${doneRows.length} done`,
+  );
+  const back = doneRows[0].dataset.historyRow;
+  await click(doneRows[0].querySelector('button[title^="List it in the inbox"]'));
+  step(
+    'Restore to inbox: listed again and remembered',
+    (await until(() => hasToast(/^Restored to the inbox/))) && typeof store[`restored:${back}`] === 'number',
+  );
+  await choose('Status', 'inbox');
+  step('...and the history shows it as in the inbox', historyIds().includes(back));
+  await choose('Status', 'unsubscribed');
+  const unsub = historyRows()[0];
+  step('status filter: unsubscribed, with a Resubscribe button', !!unsub?.querySelector('button[title^="Subscribe"]'));
+  await click(unsub.querySelector('button[title^="Subscribe"]'));
+  step(
+    'Resubscribe sends PUT ignored:false',
+    await until(() =>
+      mutations.includes(`PUT /notifications/threads/${unsub.dataset.historyRow}/subscription {"ignored":false}`),
+    ),
+  );
+  step('...and the row is no longer unsubscribed', await until(() => !historyIds().includes(unsub.dataset.historyRow)));
+  await choose('Status', 'all');
+  await choose('Last seen', '7');
+  step('date range: last 7 days', historyRows().length === recs.length);
+  await choose('Last seen', '0');
+  await click($(`[data-history-row="${goneId}"] button[title^="List it in the inbox"]`));
+  step(
+    'restoring a thread GitHub no longer has says so, and keeps the history row',
+    (await until(() => hasToast(/GitHub no longer has this notification/))) &&
+      !!$(`[data-history-row="${goneId}"]`) &&
+      !(`restored:${goneId}` in store),
+  );
+
+  await press('h');
+  step(
+    'h goes back to the inbox, with the restored thread listed',
+    !$('[data-history]') && rows().length === inboxRows + 1 && !!$(`[data-row="${back}"]`),
+  );
+  await click($(`[data-row="${back}"] button[title^="Done"]`)); // back to how it was
+  await until(() => !(`restored:${back}` in store));
+}
+if (fake && !idb) {
+  await press('h');
+  step(
+    'without IndexedDB the History view says it is unavailable',
+    await until(() => /History isn't available here/.test($('[data-history]')?.textContent ?? '')),
+  );
+  await press('h');
+  step('...and h goes back to a working inbox', !$('[data-history]') && rows().length > 0);
 }
 
 const groupRead = $$('button[title^="Mark everything in this repo read"]').find((b) => !b.disabled);

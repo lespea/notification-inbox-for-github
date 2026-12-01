@@ -25,7 +25,8 @@
     [['m'], 'Unsubscribe + done'],
     [['u'], 'Undo the last Done / Unsubscribe (while its toast shows)'],
     [['z', 'Z'], 'Collapse repo / expand all'],
-    [['/'], 'Filter'],
+    [['/'], 'Filter (search in the history)'],
+    [['h'], 'History / back to the inbox'],
     [['.'], 'Refresh'],
     [['Esc'], 'Clear selection / leave filter'],
   ];

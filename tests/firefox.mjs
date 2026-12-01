@@ -206,7 +206,7 @@ const until = async (expr, ms = 30_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await wait(200)) if (await evaluate(expr)) return true;
   return false;
 };
-const NAMED_KEYS = { Escape: '', Enter: '' }; // WebDriver key codes
+const NAMED_KEYS = { Escape: '', Enter: '', Backspace: '\uE003' }; // WebDriver key codes
 const key = async (name) => {
   const value = NAMED_KEYS[name] ?? name;
   await send('input.performActions', {
@@ -492,6 +492,7 @@ const storageKeys = async (prefix) =>
 const rowSel = (id, extra = '') => `!!document.querySelector('[data-row="${id}"]${extra}')`;
 
 // Undo: the row comes back at once, is remembered, and is still there after a reload.
+let unsubId = '';
 if (fixtures && doneId) {
   step('Done offers an Undo toast', await until(`!!document.querySelector('[data-undo]')`, 5000));
   await key('u');
@@ -513,7 +514,7 @@ if (fixtures && doneId) {
   );
 
   // Undo after Unsubscribe subscribes again: PUT ignored:false, never the DELETE that mutes.
-  const unsubId = await evaluate(`document.querySelector('[data-row][data-focused]')?.dataset.row ?? ''`);
+  unsubId = await evaluate(`document.querySelector('[data-row][data-focused]')?.dataset.row ?? ''`);
   await key('m');
   await until(`!document.querySelector('[data-row="${unsubId}"]')`, 5000);
   await evaluate(`([...document.querySelectorAll('[data-undo] button')].at(-1).click(), true)`);
@@ -580,6 +581,141 @@ if (legacyOpened) {
   );
   step('...and is forgotten', !(await openedKeys()).includes(`opened:${x}`));
   await send('browsingContext.close', { context: tab2 });
+}
+// ---------------------------------------------------------------- history (real IndexedDB)
+
+/** The history database's records as JSON, read in the page; [] if the page hasn't created it. */
+const historyRecords = async () =>
+  JSON.parse(
+    await evaluate(`new Promise((resolve) => {
+      const req = indexedDB.open('history');
+      req.onupgradeneeded = () => req.transaction.abort(); // didn't exist: don't create it here
+      req.onerror = () => resolve('[]');
+      req.onsuccess = () => {
+        const db = req.result;
+        const all = db.transaction('threads').objectStore('threads').getAll();
+        all.onsuccess = () => {
+          db.close();
+          resolve(JSON.stringify(all.result));
+        };
+      };
+    })`),
+  );
+const typeKeys = async (text) => {
+  for (const ch of text) await key(ch);
+  await wait(300); // the search waits for a pause in typing
+};
+const historyRowIds = async () =>
+  JSON.parse(
+    await evaluate(
+      `JSON.stringify([...document.querySelectorAll('[data-history-row]')].map((r) => r.dataset.historyRow))`,
+    ),
+  );
+const chooseIn = (label, value) =>
+  evaluate(`(() => {
+    const s = document.querySelector('[data-history] select[aria-label="${label}"]');
+    s.value = ${JSON.stringify(value)};
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+const hasToastText = (text) =>
+  `[...document.querySelectorAll('[aria-live] > div')].some((t) => t.textContent.includes(${JSON.stringify(text)}))`;
+
+if (fixtures) {
+  const tokio = netFake.threads.find((t) => t.subject.title.startsWith('Bump tokio'));
+  let recs = [];
+  for (let i = 0; i < 50 && !recs.find((r) => r.id === tokio.id)?.author; i++, await wait(200))
+    recs = await historyRecords();
+  const tokioRec = recs.find((r) => r.id === tokio.id);
+  step(
+    'history recorded in IndexedDB: every thread listed, under the account, with details',
+    recs.length >= s.rows &&
+      recs.every((r) => r.account === 'octocat') &&
+      tokioRec?.author === 'user99' &&
+      tokioRec.state === 'merged' &&
+      recs.find((r) => r.id === doneId)?.doneAt > 0,
+    `${recs.length} records`,
+  );
+
+  await evaluate(`(document.activeElement?.blur(), true)`);
+  await key('h');
+  step(
+    'h opens the History view',
+    (await until(`document.querySelectorAll('[data-history-row]').length === ${recs.length}`, 5000)) &&
+      !(await evaluate(`!!document.querySelector('[data-row]')`)),
+  );
+  console.log(`  screenshot: ${await screenshot('history')}`);
+  const sentBefore = await evaluate('window.__mutations.length');
+  for (const k of ['e', 'm', 'E']) await key(k);
+  step('inbox actions do nothing in the History view', (await evaluate('window.__mutations.length')) === sentBefore);
+  await key('/');
+  await typeKeys('tokio');
+  step('search (typed): one match', (await historyRowIds()).join() === tokio.id);
+  await evaluate(`(() => {
+    const el = document.querySelector('[data-history] input[type=search]');
+    el.value = '';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.blur();
+    return true;
+  })()`);
+  await wait(300);
+
+  // Repo picker, by keyboard: type, then Enter picks the highlighted option.
+  await evaluate(`(document.querySelector('[data-history] input[role=combobox]').focus(), true)`);
+  await typeKeys('tiny');
+  step(
+    'repo picker opens a listbox of matching repos',
+    await evaluate(
+      `document.querySelector('[role=combobox]').getAttribute('aria-expanded') === 'true' && [...document.querySelectorAll('[role=option]')].map((o) => o.textContent.trim()).join() === 'octo/tiny'`,
+    ),
+  );
+  await key('Enter');
+  const tinyIds = recs.filter((r) => r.repo === 'octo/tiny').map((r) => r.id);
+  const shownIds = await historyRowIds();
+  step(
+    'Enter picks it: a chip, and only its threads',
+    (await evaluate(`!!document.querySelector('button[aria-label="Remove octo/tiny"]')`)) &&
+      shownIds.length === tinyIds.length &&
+      shownIds.every((id) => tinyIds.includes(id)),
+    shownIds.join(),
+  );
+  await key('Backspace');
+  step('Backspace removes the chip again', (await historyRowIds()).length === recs.length);
+  await evaluate(`(document.activeElement.blur(), true)`);
+
+  // Restore from the history (done and read workflows: the two e2e runs).
+  await chooseIn('Status', 'done');
+  const doneShown = await historyRowIds();
+  step('status filter: done', doneShown.includes(doneId), doneShown.join());
+  await evaluate(
+    `(document.querySelector('[data-history-row="${doneId}"] button[title^="List it in the inbox"]').click(), true)`,
+  );
+  step(
+    'Restore to inbox from the history',
+    (await until(hasToastText('Restored to the inbox'), 5000)) &&
+      (await storageKeys('restored:')).includes(`restored:${doneId}`),
+  );
+  // A thread GitHub no longer has.
+  const goneIdx = netFake.threads.findIndex((t) => t.id === unsubId);
+  netFake.threads.splice(goneIdx, 1);
+  await chooseIn('Status', 'all');
+  await evaluate(
+    `(document.querySelector('[data-history-row="${unsubId}"] button[title^="List it in the inbox"]').click(), true)`,
+  );
+  step(
+    'restoring a thread GitHub no longer has says so and keeps its history row',
+    (await until(hasToastText('GitHub no longer has this notification'), 5000)) &&
+      (await evaluate(`!!document.querySelector('[data-history-row="${unsubId}"]')`)) &&
+      !(await storageKeys('restored:')).includes(`restored:${unsubId}`),
+  );
+  await key('h');
+  step(
+    'h goes back to the inbox, with the restored thread listed',
+    (await until(rowSel(doneId), 5000)) && !(await evaluate(`!!document.querySelector('[data-history]')`)),
+  );
+  await reloadPage();
+  await evaluate(mutationGuard);
+  step('...and still listed after a reload', await until(rowSel(doneId, ':not([data-unread])'), 15_000));
 }
 const recorded = JSON.parse(await evaluate(`JSON.stringify(window.__mutations)`));
 
