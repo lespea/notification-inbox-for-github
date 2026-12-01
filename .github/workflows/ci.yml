@@ -28,15 +28,15 @@ jobs:
     name: Lint, release checks, reproducible build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
       - uses: ./.github/actions/pnpm-install
       # build + svelte-check + biome + Mozilla's add-on linter, then the extension and AMO source zips
       # with the secret check
       - run: just zip
       # rebuild from the source zip in a clean directory, like AMO's reviewers, and diff
       - run: just reproducible
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extension-zips
           path: .output/*.zip
@@ -48,8 +48,8 @@ jobs:
     name: Smoke tests (simulated DOM)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
       - uses: ./.github/actions/pnpm-install
       - run: just smoke-fixtures
 
@@ -62,19 +62,22 @@ jobs:
         # What users run, and what development happens on.
         firefox: [latest, latest-devedition]
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
       - uses: ./.github/actions/pnpm-install
       - id: firefox
-        uses: browser-actions/setup-firefox@v1
+        uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795 # v1.7.2
         with:
           firefox-version: ${{ matrix.firefox }}
-      - run: echo "Firefox ${{ steps.firefox.outputs.firefox-version }}"
+      # Through the environment, not interpolated into the script: an output is data, not shell.
+      - run: echo "Firefox $FIREFOX_VERSION"
+        env:
+          FIREFOX_VERSION: ${{ steps.firefox.outputs.firefox-version }}
       - run: just e2e-fixtures
         env:
           FIREFOX: ${{ steps.firefox.outputs.firefox-path }}
       - if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screenshots-${{ matrix.firefox }}
           path: .output/screenshots/

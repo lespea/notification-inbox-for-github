@@ -9,7 +9,7 @@ runs:
         path="$(mise exec -- pnpm store path --silent)"
         [[ -n $path ]] || { echo "::error::pnpm store path is empty"; exit 1; }
         echo "path=$path" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache@v6
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.store.outputs.path }}
         key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
