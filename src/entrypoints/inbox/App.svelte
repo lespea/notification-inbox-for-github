@@ -119,7 +119,8 @@
   });
 
   onMount(() => {
-    inbox.init();
+    // The address may say History (a reload, or Forward into it); the history needs the settings first.
+    inbox.init().then(() => historyView.sync());
 
     const onStorage = async (changes: Record<string, { newValue?: unknown }>, area: string) => {
       if (area !== 'local') return;
@@ -154,7 +155,7 @@
   const setShowRead = (showRead: Settings['showRead']) => setSettings({ showRead });
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={onKeydown} onpopstate={() => historyView.sync()} />
 <svelte:document onvisibilitychange={onVisibility} />
 
 <header bind:offsetHeight={headerH} class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-subtle px-5 py-2.5 max-md:px-3">

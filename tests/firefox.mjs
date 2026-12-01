@@ -719,6 +719,24 @@ if (fixtures) {
       !(await evaluate(`!!document.querySelector('[data-row]')`)),
   );
   console.log(`  screenshot: ${await screenshot('history')}`);
+  // The view is its own entry in the tab's history: Back leaves it, Forward returns, a reload stays.
+  const inHistory = `!!document.querySelector('[data-history]') && location.hash === '#history'`;
+  const inInbox = `!document.querySelector('[data-history]') && location.hash === ''`;
+  step('...at inbox.html#history', await evaluate(inHistory));
+  await send('browsingContext.traverseHistory', { context: ctx, delta: -1 });
+  step("the browser's Back button returns to the inbox", await until(inInbox, 5000));
+  await send('browsingContext.traverseHistory', { context: ctx, delta: 1 });
+  step('...and Forward to the History view', await until(inHistory, 5000));
+  await key('h');
+  step('h leaves it through the same entry (no hash left behind)', await until(inInbox, 5000));
+  await key('h');
+  await until(inHistory, 5000);
+  await reloadPage();
+  await evaluate(mutationGuard);
+  step(
+    'a reload stays on the History view',
+    await until(`${inHistory} && document.querySelectorAll('[data-history-row]').length === ${recs.length}`, 15_000),
+  );
   const sentBefore = await evaluate('window.__mutations.length');
   for (const k of ['e', 'm', 'E']) await key(k);
   step('inbox actions do nothing in the History view', (await evaluate('window.__mutations.length')) === sentBefore);

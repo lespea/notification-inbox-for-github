@@ -21,8 +21,8 @@ A replacement for `github.com/notifications` built on the GitHub API:
 - **History** (on by default): every notification the inbox lists is kept in a local, searchable
   history (`h`, or **History** in the header): search by title, repo, `#number` or author, pick
   repos, filter by status (in the inbox, done, unsubscribed) and date, and **Restore to inbox** or
-  **Resubscribe** from there. Kept for a year by default (at most about 20,000 threads), per GitHub
-  account.
+  **Resubscribe** from there. The browser's Back button returns to the inbox. Kept for a year by
+  default (at most about 20,000 threads), per GitHub account.
 - Per-repo "Done" (and, in Mark-read mode, "Mark repo read" and a global "Mark all read". With no
   filters active those are single API calls, bounded by the newest timestamp shown, so anything that
   arrives later stays unread).

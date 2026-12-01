@@ -19,6 +19,10 @@ import { inbox } from './inbox.svelte';
 import { recorder } from './recorder';
 import { githubUrl, repoUrl } from './urls';
 
+/** The History view's address within the inbox page, and the mark on the history entry open() adds. */
+const HASH = '#history';
+const OWN_ENTRY = 'ghniHistoryView';
+
 /** Rows rendered at first, and added by each "show more". */
 export const PAGE = 200;
 /** The date range choices, in days (0 = everything). */
@@ -68,13 +72,31 @@ class HistoryView {
     });
   }
 
+  /**
+   * The view has its own entry in the tab's history (inbox.html#history), so the browser's Back
+   * button leaves it like any other page, Forward returns to it, and a reload stays on it.
+   */
   open() {
-    this.showing = true;
-    this.load();
+    if (this.showing) return;
+    history.pushState({ [OWN_ENTRY]: true }, '', HASH);
+    this.sync();
   }
 
   close() {
+    if (!this.showing) return;
     this.showing = false;
+    // Step back out of the entry open() added. If this one isn't it (the tab was opened on
+    // #history), there is nothing of ours to go back to: drop the hash instead.
+    if ((history.state as Record<string, unknown> | null)?.[OWN_ENTRY]) history.back();
+    else history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  /** Show what the address says: on load, and when Back / Forward moved between the entries. */
+  sync() {
+    const want = location.hash === HASH;
+    if (want === this.showing) return;
+    this.showing = want;
+    if (want) this.load();
   }
 
   async load() {
