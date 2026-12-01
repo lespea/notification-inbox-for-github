@@ -40,6 +40,8 @@ jobs:
           name: extension-zips
           path: .output/*.zip
           if-no-files-found: error
+          # .output/ is a dot-directory, which upload-artifact skips unless told otherwise
+          include-hidden-files: true
 
   smoke:
     name: Smoke tests (simulated DOM)
@@ -76,3 +78,4 @@ jobs:
           name: screenshots-${{ matrix.firefox }}
           path: .output/screenshots/
           if-no-files-found: ignore
+          include-hidden-files: true
