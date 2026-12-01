@@ -269,8 +269,10 @@ step(
 );
 console.log(`  screenshot: ${await screenshot('inbox')}`);
 
-await key('j');
-step('j focuses first row', await evaluate(`!!document.querySelector('[data-row][data-focused]')`));
+step(
+  'first row focused on open',
+  await evaluate(`document.querySelector('[data-row][data-focused]') === document.querySelector('[data-row]')`),
+);
 await key('j');
 await key('k');
 const focusedId = await evaluate(`document.querySelector('[data-row][data-focused]')?.dataset.row`);

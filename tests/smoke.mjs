@@ -96,8 +96,10 @@ step('title shows unread count', /^\(\d+\) Notifications$|^Notifications$/.test(
 step('enrichment colours state icons', enriched);
 step('reason/type chips rendered', $$('.chip').length > 0, `${$$('.chip').length} chips`);
 
+step('first row focused on open', $('[data-focused]') === rows()[0]);
 await press('j');
-step('j focuses a row', !!$('[data-focused]'));
+step('j moves focus to the next row', rows().length < 2 || $('[data-focused]') === rows()[1]);
+await press('k');
 
 if (workflow === 'done') {
   step('done mode: no mark-read controls', !$('button[title^="Mark read"], button[title*="repo read"]'));
@@ -170,11 +172,15 @@ for (let i = rows().length; i > 0; i--) await press('k');
 await press('x');
 await press('j');
 await press('x');
-step('x selects rows', $$('[data-selected]').length === 2);
+// x on the first two rows (with one row, the second x just toggles it back off).
+const want = rows().length >= 2 ? 2 : 0;
+step('x selects rows', $$('[data-selected]').length === want, `${want} selected`);
+if (!want) await press('x');
+const pick = want || 1;
 const n = rows().length;
 await press('e');
-step('e marks selection done (rows removed)', rows().length === n - 2 && $$('[data-selected]').length === 0);
-step('done sent DELETEs', mutations.filter((m) => m.startsWith('DELETE ')).length === 2);
+step('e marks selection done (rows removed)', rows().length === n - pick && $$('[data-selected]').length === 0);
+step('done sent DELETEs', mutations.filter((m) => m.startsWith('DELETE ')).length === pick);
 
 const groupRead = $$('button[title^="Mark everything in this repo read"]').find((b) => !b.disabled);
 if (groupRead) {

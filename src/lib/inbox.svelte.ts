@@ -183,6 +183,8 @@ class Inbox {
       if (prevFocus && !(prevFocus in next)) {
         this.focusId = prevIdx >= 0 ? (this.nav[Math.min(prevIdx, this.nav.length - 1)] ?? null) : null;
       }
+      // First load: focus the top row so j/k/e/E/Enter work straight away.
+      if (!this.lastFetch && !this.focusId && this.nav.length) this.setFocus(this.nav[0], false);
       this.lastFetch = Date.now();
       this.notice = truncated
         ? { text: `Showing the first ${items.length} notifications (page limit reached).` }
