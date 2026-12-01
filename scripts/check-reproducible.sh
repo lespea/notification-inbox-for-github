@@ -6,7 +6,10 @@ set -euo pipefail
 version="$(jq -r .version package.json)"
 zip=".output/notification-inbox-for-github-$version-sources.zip"
 built=".output/firefox-mv3"
-[[ -f $zip && -d $built ]] || { echo "run \`just zip\` first ($zip / $built missing)" >&2; exit 1; }
+[[ -f $zip && -d $built ]] || {
+  echo "run \`just zip\` first ($zip / $built missing)" >&2
+  exit 1
+}
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

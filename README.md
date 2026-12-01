@@ -4,27 +4,27 @@ A replacement for `github.com/notifications` built on the GitHub API:
 
 - **Every** unread notification, grouped by repo (groups ordered by latest activity). Up to N per
   repo (default 25) with a "show N more" link, and no global 25-item cap.
-- Two workflows (Settings): **Done** (default; GitHub's archive flow, with no "mark read"
-  anywhere) or **Mark read**. In Done mode the inbox is unread notifications plus anything you
-  opened from it and haven't marked done yet. GitHub marks a thread read when you open it, and
-  the API can't tell read-but-not-done apart from done, so the extension remembers what you
-  opened. Threads you open on github.com directly, or mark read elsewhere, drop out of the list.
+- Two workflows (Settings): **Done** (default; GitHub's archive flow, with no "mark read" anywhere)
+  or **Mark read**. In Done mode the inbox is unread notifications plus anything you opened from it
+  and haven't marked done yet. GitHub marks a thread read when you open it, and the API can't tell
+  read-but-not-done apart from done, so the extension remembers what you opened. Threads you open on
+  github.com directly, or mark read elsewhere, drop out of the list.
 - Done / mark read / unsubscribe update the UI **instantly**. The API call happens in the
   background, and if it fails the row comes back with an error toast.
-- Per-repo "Done" (and, in Mark-read mode, "Mark repo read" and a global "Mark all read". With
-  no filters active those are single API calls, bounded by the newest timestamp shown, so
-  anything that arrives later stays unread).
-- Open/merged/closed/draft state and author (batched GraphQL). Unread items link straight to
-  the latest comment.
+- Per-repo "Done" (and, in Mark-read mode, "Mark repo read" and a global "Mark all read". With no
+  filters active those are single API calls, bounded by the newest timestamp shown, so anything that
+  arrives later stays unread).
+- Open/merged/closed/draft state and author (batched GraphQL). Unread items link straight to the
+  latest comment.
 - Click anywhere on a row to open it (new tab, or background per settings); Ctrl/⌘-click or
   middle-click opens it in the background.
 - Filter chips (reason, type) and a text filter (title, repo, `#123`).
-- Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background), `x`, `*`, `r`, `R`, `e`,
-  `E`, `m`, `z`/`Z`, `/`, `.`, `?`.
+- Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background), `x`, `*`, `r`, `R`, `e`, `E`, `m`,
+  `z`/`Z`, `/`, `.`, `?`.
 - Toolbar badge with the unread count, polled every 2 min (configurable).
 - `github.com/notifications`, the bell and `g n` all redirect to the inbox. Use
-  `github.com/notifications?native=1` for GitHub's own page (stays native for that tab;
-  `?native=0` undoes it).
+  `github.com/notifications?native=1` for GitHub's own page (stays native for that tab; `?native=0`
+  undoes it).
 
 ## Setup
 
@@ -33,8 +33,8 @@ A replacement for `github.com/notifications` built on the GitHub API:
    Fine-grained tokens can't use the notifications API.
 2. Paste it in the extension's settings page. It opens automatically on first install; later, use
    **Settings** in the inbox or the add-on's **Preferences** tab in `about:addons`.
-3. Open the inbox with the toolbar button, or any `github.com/notifications` link. When a token
-   is already set at install time, the inbox opens instead of the settings page.
+3. Open the inbox with the toolbar button, or any `github.com/notifications` link. When a token is
+   already set at install time, the inbox opens instead of the settings page.
 
 ## Stack
 
@@ -55,8 +55,8 @@ tests/firefox.mjs       real Firefox (WebDriver BiDi) end-to-end test + screensh
 ## Building from source
 
 The toolchain is pinned with [mise](https://mise.jdx.dev) (`mise.toml` asks for Node LTS and the
-latest pnpm, just and jq; the committed `mise.lock` pins exact versions) and dependencies with `pnpm-lock.yaml`. Builds are reproducible: the same
-sources give byte-identical output.
+latest pnpm, just and jq; the committed `mise.lock` pins exact versions) and dependencies with
+`pnpm-lock.yaml`. Builds are reproducible: the same sources give byte-identical output.
 
 ```sh
 mise install                                   # pinned toolchain
@@ -72,7 +72,7 @@ just build     # → .output/firefox-mv3 (unminified)
 just dev       # dev build, rebuilt + reloaded on every save (day-to-day development)
 just run       # the exact release build, built once (check what will ship)
 just lint      # build + svelte-check + biome + Mozilla add-on linter (strict)
-just fmt       # biome auto-format / safe fixes
+just fmt       # format everything: biome (code, CSS, HTML, JSON, YAML, Markdown), shfmt, taplo, just
 just smoke     # fast headless-DOM test against your real notifications
 just e2e       # real headless Firefox Developer Edition test + screenshots (--dark, --read, --dev-build)
 just ci        # everything CI runs: lint, zips, reproducible rebuild, tests against a fake GitHub
@@ -83,8 +83,8 @@ just update    # bump mise.lock (project tools only) and npm deps within package
 
 ### Secrets (fnox)
 
-`fnox.toml` holds three age-encrypted secrets, decrypted on demand by [fnox](https://github.com/jdx/fnox)
-(installed by `mise install`; needs your age key):
+`fnox.toml` holds three age-encrypted secrets, decrypted on demand by
+[fnox](https://github.com/jdx/fnox) (installed by `mise install`; needs your age key):
 
 | Secret                             | Used by                                                                                                                                                              |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -94,7 +94,8 @@ just update    # bump mise.lock (project tools only) and npm deps within package
 The token only goes into **dev** builds (`.output/firefox-mv3-dev`). Release builds compile it to
 `""`, `fnox.toml` is excluded from the AMO source zip, and `just zip` (which `xpi`/`publish` run)
 fails if a token-shaped string or a secrets file ends up in either. Building from source does not
-need fnox. To rotate the dev token, clear it in the dev profile's settings page and restart `just dev`.
+need fnox. To rotate the dev token, clear it in the dev profile's settings page and restart
+`just dev`.
 
 ### dev vs run
 
@@ -125,12 +126,12 @@ answers at the network layer (WebDriver BiDi), so the pages and the background s
 
 ### CI
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, with the toolchain
-from `mise.lock`, and never talks to the real API:
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, with the toolchain from
+`mise.lock`, and never talks to the real API:
 
-- **lint + release**: `just zip` (lint, zips, secret check) and `just reproducible` (rebuild
-  from the AMO source zip in a clean directory and require byte-identical output); the zips are
-  uploaded as an artifact.
+- **lint + release**: `just zip` (lint, zips, secret check) and `just reproducible` (rebuild from
+  the AMO source zip in a clean directory and require byte-identical output); the zips are uploaded
+  as an artifact.
 - **smoke**: `just smoke-fixtures` (all workflows and scenarios).
 - **e2e**: `just e2e-fixtures` on Firefox release and Developer Edition, light and dark, with
   screenshots uploaded as artifacts.
@@ -151,14 +152,15 @@ Developer Edition (and Nightly) can install unsigned add-ons permanently:
 3. `about:addons` → gear icon → "Install Add-on From File…" → pick
    `notification-inbox-for-github-<version>-unsigned.xpi`
 
-Repeat steps 2–3 to update; settings and token are kept. For a one-off session you can also
-use `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" →
+Repeat steps 2–3 to update; settings and token are kept. For a one-off session you can also use
+`about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" →
 `.output/firefox-mv3/manifest.json`.
 
 ## Publishing to addons.mozilla.org
 
 One-time: make an AMO account and API key at <https://addons.mozilla.org/developers/addon/api/key/>
-and store them with `fnox set API_JWT_ISSUER` / `fnox set API_JWT_SECRET` (already done in this repo).
+and store them with `fnox set API_JWT_ISSUER` / `fnox set API_JWT_SECRET` (already done in this
+repo).
 
 Each release:
 
@@ -168,9 +170,8 @@ just publish   # lint, zip extension + sources, submit as a public (listed) add-
 ```
 
 `just publish` uploads the source zip that AMO requires for bundled code, plus the listing text,
-categories, license and reviewer notes (including build steps) from `amo-metadata.json`. Edit
-the listing and add screenshots in the AMO developer hub afterwards. Automated validation takes
-minutes; a human review can take longer. Installs auto-update from AMO.
+categories, license and reviewer notes (including build steps) from `amo-metadata.json`. Edit the
+listing and add screenshots in the AMO developer hub afterwards. Automated validation takes minutes;
+a human review can take longer. Installs auto-update from AMO.
 
-`just sign-unlisted` gets you a signed `.xpi` in `dist/` for private use without a public
-listing.
+`just sign-unlisted` gets you a signed `.xpi` in `dist/` for private use without a public listing.

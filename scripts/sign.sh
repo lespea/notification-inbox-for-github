@@ -14,7 +14,10 @@ unset API_JWT_ISSUER API_JWT_SECRET
 
 shopt -s nullglob
 sources=(.output/*-sources.zip)
-[[ ${#sources[@]} -eq 1 ]] || { echo "expected exactly one sources zip in .output/, found ${#sources[@]}" >&2; exit 1; }
+[[ ${#sources[@]} -eq 1 ]] || {
+  echo "expected exactly one sources zip in .output/, found ${#sources[@]}" >&2
+  exit 1
+}
 
 args=(--source-dir .output/firefox-mv3 --artifacts-dir dist --channel "$channel" --upload-source-code "${sources[0]}")
 [[ $channel == listed ]] && args+=(--amo-metadata amo-metadata.json)

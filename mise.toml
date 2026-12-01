@@ -7,6 +7,9 @@ pnpm = "latest"
 # backend picks the musl build. Switch back to `just = "latest"` once aqua-registry is fixed.
 "github:casey/just" = "latest"
 jq = "latest"
+# Formatters for what Biome does not cover: shell scripts, TOML. (The justfile uses `just --fmt`.)
+shfmt = "latest"
+taplo = "latest"
 # Secrets (TEST_PAT for dev/tests, AMO signing keys for publish) live age-encrypted in fnox.toml.
 # Only needed for those recipes; building from source does not use it.
 fnox = "latest"

@@ -33,14 +33,24 @@ build:
     {{ pnpm }} exec wxt build -b firefox
 
 # Type-check (TS + Svelte), lint and format-check sources, then lint the built extension like AMO does
-lint: build
+lint: build fmt-check
     {{ pnpm }} exec svelte-check --fail-on-warnings
     {{ pnpm }} exec biome check .
     mise exec -- scripts/lint-addon.sh {{ output }}
 
-# Auto-format and apply safe lint fixes
+# Format everything and apply safe lint fixes: Biome (TS/JS/Svelte/CSS/HTML/JSON/YAML/Markdown),
+# shfmt (scripts), taplo (TOML), just (justfile)
 fmt:
     {{ pnpm }} exec biome check --write .
+    mise exec -- shfmt -w scripts
+    mise exec -- taplo fmt --config .taplo.toml --colors never
+    just --fmt --unstable
+
+# Check formatting without changing anything (Biome's own check runs in lint)
+fmt-check:
+    mise exec -- shfmt -d scripts
+    mise exec -- taplo fmt --config .taplo.toml --check --colors never
+    just --fmt --unstable --check
 
 # Try the exact release build (what `just xpi` / `just publish` ship): built once, no file watcher
 # or reload helper. Same browser and profile as `just dev`, so the token is already there once

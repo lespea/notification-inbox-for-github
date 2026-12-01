@@ -1,0 +1,6 @@
+# TOML formatting (taplo). fnox.toml is written by fnox itself, so leave it as fnox formats it.
+exclude = ["fnox.toml", "node_modules/**", ".output/**", ".wxt/**", ".dev-profile/**"]
+
+[formatting]
+column_width = 100
+indent_string = "  "

@@ -82,5 +82,11 @@
     "formatter": {
       "indentScriptAndStyle": true
     }
+  },
+  "markdown": {
+    "formatter": {
+      "proseWrap": "always",
+      "lineWidth": 100
+    }
   }
 }
