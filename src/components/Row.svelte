@@ -53,14 +53,14 @@
   data-unread={n.unread || undefined}
   data-selected={selected || undefined}
   data-focused={focused || undefined}
-  class="group/row relative flex cursor-pointer items-center gap-2.5 border-t border-line py-1.5 pr-2.5 pl-3.5 first:border-t-0 hover:bg-hover
+  class="group/row relative flex cursor-pointer items-center gap-2.5 border-t border-line py-1.5 pr-2.5 pl-5 first:border-t-0 hover:bg-hover
     {selected ? 'bg-sel hover:bg-sel' : ''} {focused ? 'bg-hover shadow-[inset_3px_0_0_var(--gh-accent)]' : ''}"
   onclick={onRowClick}
   onauxclick={onRowAux}
   onmousedown={onRowMouseDown}
 >
   {#if n.unread}
-    <span class="absolute top-1/2 left-1 size-1.5 -translate-y-1/2 rounded-full bg-accent" aria-label="unread"></span>
+    <span class="absolute top-1/2 left-2 size-1.5 -translate-y-1/2 rounded-full bg-accent" aria-label="unread"></span>
   {/if}
   <input
     type="checkbox"
