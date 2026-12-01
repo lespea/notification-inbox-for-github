@@ -15,6 +15,8 @@
   const num = $derived(subjectNumber(n));
   const selected = $derived(inbox.selected.has(n.id));
   const focused = $derived(inbox.focusId === n.id);
+  // How big a pull request is matters while it can still be reviewed, not once it is merged or closed.
+  const diff = $derived(info.state === 'open' || info.state === 'draft' ? info.diff : undefined);
 
   function onTitleClick(e: MouseEvent) {
     if (e.ctrlKey || e.metaKey || e.shiftKey) {
@@ -86,6 +88,12 @@
       {#if num}<span>#{num}</span>{/if}
       <span class={DIRECT_REASONS.has(n.reason) ? 'font-semibold text-accent' : ''}>{reasonLabel(n.reason)}</span>
       {#if info.author}<span title="Opened by {info.author}">{info.author}</span>{/if}
+      {#if diff}
+        <span data-diff title="Lines added and removed">
+          <span class="text-open">+{diff.additions.toLocaleString()}</span>
+          <span class="text-closed">−{diff.deletions.toLocaleString()}</span>
+        </span>
+      {/if}
       {#if info.latest}
         <span
           data-latest

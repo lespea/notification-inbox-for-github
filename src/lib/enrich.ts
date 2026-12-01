@@ -13,7 +13,7 @@ const FRAGMENT_IP = `
 fragment IP on IssueOrPullRequest {
   __typename
   ... on Issue { state stateReason url author { login } ${lastItem(false)} }
-  ... on PullRequest { state isDraft url author { login } ${lastItem(true)} }
+  ... on PullRequest { state isDraft url author { login } additions deletions ${lastItem(true)} }
 }`;
 const FRAGMENT_D = `
 fragment D on Discussion { __typename url closed isAnswered author { login } }`;
@@ -34,6 +34,8 @@ type Node =
       isDraft: boolean;
       url: string;
       author: { login: string } | null;
+      additions?: number;
+      deletions?: number;
       last?: Timeline | null;
       new?: { totalCount: number } | null;
     }
@@ -64,6 +66,10 @@ function toInfo(node: Node | null | undefined): SubjectInfo {
           node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : node.isDraft ? 'draft' : 'open',
         latest: toActivity(node.last, node.state === 'MERGED'),
         newCount: node.new?.totalCount || undefined,
+        diff:
+          node.additions == null || node.deletions == null
+            ? undefined
+            : { additions: node.additions, deletions: node.deletions },
       };
     case 'Discussion':
       return { ...base, state: node.closed ? 'closed' : node.isAnswered ? 'answered' : 'open' };

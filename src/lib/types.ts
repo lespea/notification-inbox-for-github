@@ -35,6 +35,8 @@ export interface SubjectInfo {
    * threads you have opened before: the rest have no "last read" to count from.
    */
   newCount?: number;
+  /** Pull requests: lines added and removed. */
+  diff?: { additions: number; deletions: number };
 }
 
 export interface RepoGroup {

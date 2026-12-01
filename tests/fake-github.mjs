@@ -74,7 +74,19 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
   const add = (
     full,
     ownerId,
-    { type, number, title, state, reason = 'subscribed', ago, read = false, readAgo = null, events = [] },
+    {
+      type,
+      number,
+      title,
+      state,
+      reason = 'subscribed',
+      ago,
+      read = false,
+      readAgo = null,
+      events = [],
+      // Pull requests: lines added, lines removed, files changed.
+      diff = [1, 1, 1],
+    },
   ) => {
     const r = repo(full, ownerId);
     const id = String(nextId++);
@@ -114,6 +126,9 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
         last,
         state: state === 'merged' ? 'MERGED' : state === 'closed' ? 'CLOSED' : 'OPEN',
         isDraft: state === 'draft',
+        additions: diff[0],
+        deletions: diff[1],
+        changedFiles: diff[2],
       };
     } else if (type === 'Discussion') {
       nodes[`${full}#${number}`] = {
@@ -152,6 +167,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     ago: 20 * MIN,
     // Read after bob's comment; the push and the review are new.
     readAgo: 30 * MIN,
+    diff: [1204, 8, 4],
     events: [
       { type: 'IssueComment', by: 'bob', ago: 50 * MIN, text: 'Could you add a test?' },
       { type: 'PullRequestCommit', by: 'user102', ago: 25 * MIN, text: 'Add a test for the retry budget' },
@@ -164,6 +180,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     title: 'Bump tokio to 1.48',
     state: 'merged',
     ago: 60 * MIN,
+    diff: [3, 3, 1],
     // Merging closes the pull request too: its timeline ends with both.
     events: [
       { type: 'PullRequestReview', by: 'dave', ago: 70 * MIN, state: 'APPROVED' },
@@ -178,6 +195,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     state: 'draft',
     reason: 'author',
     ago: 120 * MIN,
+    diff: [640, 212, 18],
     events: [
       {
         type: 'PullRequestReview',

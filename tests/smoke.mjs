@@ -224,6 +224,10 @@ if (exp) {
   const fresh = (title) => rowByTitle(title)?.querySelector('[data-new]')?.textContent ?? null;
   step('activity since the thread was last opened is counted', fresh('Add retry') === '2 new', fresh('Add retry'));
   step('...not for a thread never opened', fresh('Crash on startup') === null, fresh('Crash on startup'));
+  const diff = (title) =>
+    rowByTitle(title)?.querySelector('[data-diff]')?.textContent.trim().replace(/\s+/g, ' ') ?? null;
+  step('an open pull request shows its size', /^\+1.?204 −8$/.test(diff('Add retry')), diff('Add retry'));
+  step('...a merged one and an issue do not', diff('Bump tokio') === null && diff('Crash on startup') === null);
   if (scenario === 'default') {
     step('answered discussion shows as answered', !!rowByTitle('Roadmap for 2027')?.querySelector('.text-open'));
   }
