@@ -1,5 +1,43 @@
 import type { Thread } from './types';
 
+const GITHUB = 'https://github.com';
+const AVATARS = 'https://avatars.githubusercontent.com';
+
+// URLs in API responses are data. Before one becomes a link or an image it goes through
+// githubUrl() / repoUrl() / avatarUrl(), which only let through the origin we expect, so a
+// response can't produce a javascript: link, a look-alike host or an image request elsewhere.
+
+function parseOn(origin: string, url: unknown): URL | null {
+  if (typeof url !== 'string') return null;
+  try {
+    const u = new URL(url);
+    return u.origin === origin && !u.username && !u.password ? u : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `url` (normalised) if it is an https://github.com URL, otherwise `fallback`. */
+export function githubUrl(url: unknown): string | undefined;
+export function githubUrl(url: unknown, fallback: string): string;
+export function githubUrl(url: unknown, fallback?: string): string | undefined {
+  return parseOn(GITHUB, url)?.href ?? fallback;
+}
+
+/** The repository's page on github.com, without a trailing slash (so paths can be appended). */
+export function repoUrl(repository: Pick<Thread['repository'], 'html_url' | 'full_name'>): string {
+  const u = parseOn(GITHUB, repository.html_url) ?? parseOn(GITHUB, `${GITHUB}/${repository.full_name}`);
+  return u ? u.origin + u.pathname.replace(/\/+$/, '') : GITHUB;
+}
+
+/** The avatar at `size` px if `url` is on GitHub's avatar host, otherwise undefined: show no image. */
+export function avatarUrl(url: unknown, size: number): string | undefined {
+  const u = parseOn(AVATARS, url);
+  if (!u) return undefined;
+  u.searchParams.set('s', String(size));
+  return u.href;
+}
+
 const SUBJECT_RE = /^https:\/\/api\.github\.com\/repos\/([^/]+)\/([^/]+)\/(issues|pulls|discussions)\/(\d+)$/;
 
 export interface SubjectRef {
@@ -21,7 +59,7 @@ export function subjectNumber(n: Thread): number | null {
 
 /** Best-effort github.com URL for a notification without extra API calls. */
 export function subjectHtmlUrl(n: Thread): string {
-  const repo = n.repository.html_url;
+  const repo = repoUrl(n.repository);
   const { type, url } = n.subject;
   if (!url) {
     if (type === 'CheckSuite' || type === 'WorkflowRun') return `${repo}/actions`;
@@ -32,7 +70,7 @@ export function subjectHtmlUrl(n: Thread): string {
   if (!m) return repo;
   const rest = m[1];
   if (/^releases\/\d+$/.test(rest)) return `${repo}/releases`;
-  return `${repo}/${rest.replace(/^pulls\//, 'pull/').replace(/^commits\//, 'commit/')}`;
+  return githubUrl(`${repo}/${rest.replace(/^pulls\//, 'pull/').replace(/^commits\//, 'commit/')}`, repo);
 }
 
 /** Append an anchor that jumps straight to the latest comment, when we can tell which one it is. */

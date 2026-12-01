@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { ApiError, GitHub } from '../src/lib/api.ts';
+import { avatarUrl, githubUrl, repoUrl, subjectHtmlUrl } from '../src/lib/urls.ts';
 import { createFakeGitHub } from './fake-github.mjs';
 
 const API = 'https://api.github.com';
@@ -377,4 +378,110 @@ test('getThread() against the fake GitHub: 304 until the thread changes', async 
   const etag = fake.handle('GET', `${API}/notifications/threads/${id}`, null).headers.ETag;
   const bidi = [{ name: 'If-None-Match', value: { type: 'string', value: etag } }];
   assert.equal(fake.handle('GET', `${API}/notifications/threads/${id}`, null, bidi).status, 304);
+});
+
+// ---------------------------------------------------------------- URLs that become links and images
+
+const NOT_GITHUB = [
+  'javascript:alert(1)',
+  'data:text/html,<script>alert(1)</script>',
+  'http://github.com/acme/rocket',
+  'https://github.com.evil.example/acme/rocket',
+  'https://evil.example/github.com/acme/rocket',
+  'https://github.com@evil.example/acme/rocket',
+  'https://user:pass@github.com/acme/rocket',
+  'https://github.com:8443/acme/rocket',
+  'https://gist.github.com/acme',
+  'https://api.github.com/repos/acme/rocket',
+  '//github.com/acme/rocket',
+  '/acme/rocket',
+  'github.com/acme/rocket',
+  '',
+  null,
+  undefined,
+  42,
+  { href: 'https://github.com/' },
+];
+
+test('githubUrl() only lets https://github.com URLs through', () => {
+  assert.equal(githubUrl('https://github.com/acme/rocket/pull/102'), 'https://github.com/acme/rocket/pull/102');
+  assert.equal(
+    githubUrl('https://github.com/acme/rocket/issues/1#issuecomment-5'),
+    'https://github.com/acme/rocket/issues/1#issuecomment-5',
+  );
+  assert.equal(githubUrl('HTTPS://GitHub.com/acme/a b'), 'https://github.com/acme/a%20b', 'normalised');
+  for (const url of NOT_GITHUB) {
+    assert.equal(githubUrl(url), undefined, String(url));
+    assert.equal(githubUrl(url, 'https://github.com/acme'), 'https://github.com/acme', String(url));
+  }
+});
+
+test('repoUrl() falls back to the URL built from the full name', () => {
+  assert.equal(
+    repoUrl({ html_url: 'https://github.com/acme/rocket', full_name: 'acme/rocket' }),
+    'https://github.com/acme/rocket',
+  );
+  assert.equal(
+    repoUrl({ html_url: 'https://github.com/acme/rocket/?tab=x#y', full_name: 'acme/rocket' }),
+    'https://github.com/acme/rocket',
+  );
+  for (const html_url of NOT_GITHUB) {
+    assert.equal(repoUrl({ html_url, full_name: 'acme/rocket' }), 'https://github.com/acme/rocket', String(html_url));
+  }
+  for (const full_name of ['/evil.example/x', '\\\\evil.example\\x', '@evil.example/x', '../../x', undefined]) {
+    const url = repoUrl({ html_url: 'javascript:alert(1)', full_name });
+    assert.equal(new URL(url).origin, 'https://github.com', String(full_name));
+  }
+});
+
+test('subjectHtmlUrl() always links to github.com', () => {
+  const n = (subject, html_url = 'https://github.com/acme/rocket') => ({
+    subject: { type: 'Issue', url: null, latest_comment_url: null, ...subject },
+    repository: { html_url, full_name: 'acme/rocket' },
+  });
+  const sub = (rest) => `${API}/repos/acme/rocket/${rest}`;
+  assert.equal(subjectHtmlUrl(n({ url: sub('issues/101') })), 'https://github.com/acme/rocket/issues/101');
+  assert.equal(
+    subjectHtmlUrl(n({ type: 'PullRequest', url: sub('pulls/102') })),
+    'https://github.com/acme/rocket/pull/102',
+  );
+  assert.equal(
+    subjectHtmlUrl(n({ type: 'Commit', url: sub('commits/abc123') })),
+    'https://github.com/acme/rocket/commit/abc123',
+  );
+  assert.equal(
+    subjectHtmlUrl(n({ type: 'Release', url: sub('releases/5551') })),
+    'https://github.com/acme/rocket/releases',
+  );
+  assert.equal(subjectHtmlUrl(n({ type: 'CheckSuite' })), 'https://github.com/acme/rocket/actions');
+  assert.equal(subjectHtmlUrl(n({ type: 'RepositoryVulnerabilityAlert' })), 'https://github.com/acme/rocket/security');
+  assert.equal(subjectHtmlUrl(n({ type: 'Other' })), 'https://github.com/acme/rocket');
+  assert.equal(
+    subjectHtmlUrl(n({ url: 'https://evil.example/repos/acme/rocket/issues/1' })),
+    'https://github.com/acme/rocket',
+  );
+  for (const html_url of NOT_GITHUB) {
+    for (const subject of [{ url: sub('issues/101') }, { type: 'CheckSuite' }, { type: 'Other' }]) {
+      const url = subjectHtmlUrl(n(subject, html_url));
+      assert.ok(url.startsWith('https://github.com/acme/rocket'), `${String(html_url)} -> ${url}`);
+    }
+  }
+});
+
+test('avatarUrl() only lets GitHub avatar URLs through, and sets the size', () => {
+  const host = 'https://avatars.githubusercontent.com';
+  assert.equal(avatarUrl(`${host}/u/9919?v=4`, 40), `${host}/u/9919?v=4&s=40`);
+  assert.equal(avatarUrl(`${host}/u/9919`, 40), `${host}/u/9919?s=40`, 'no query string to start with');
+  assert.equal(avatarUrl(`${host}/u/9919?s=460&v=4`, 40), `${host}/u/9919?s=40&v=4`, 'an existing size is replaced');
+  for (const url of [
+    ...NOT_GITHUB,
+    'https://github.com/acme.png',
+    'http://avatars.githubusercontent.com/u/9919?v=4',
+    'https://avatars.githubusercontent.com.evil.example/u/9919?v=4',
+    'https://evil.example/avatars.githubusercontent.com/u/9919?v=4',
+    'https://avatars.githubusercontent.com@evil.example/u/9919',
+    'https://private-avatars.githubusercontent.com/u/9919',
+  ]) {
+    assert.equal(avatarUrl(url, 40), undefined, String(url));
+  }
 });

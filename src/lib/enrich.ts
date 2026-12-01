@@ -2,7 +2,7 @@
 // Issues/PRs/discussions are batched into GraphQL queries; releases use REST.
 import { type GitHub, runPool } from './api';
 import type { SubjectInfo, Thread } from './types';
-import { type SubjectRef, subjectRef } from './urls';
+import { githubUrl, type SubjectRef, subjectRef } from './urls';
 
 const CHUNK = 40;
 
@@ -29,7 +29,8 @@ type Node =
 
 function toInfo(node: Node | null | undefined): SubjectInfo {
   if (!node) return {};
-  const base = { url: node.url, author: node.author?.login };
+  // Not a github.com URL: leave it out, and the row links to the URL derived from the thread.
+  const base = { url: githubUrl(node.url), author: node.author?.login };
   switch (node.__typename) {
     case 'Issue':
       return {
@@ -108,7 +109,8 @@ export class Enricher {
   }
 
   private async runRelease(n: Thread): Promise<void> {
-    const rel = await this.gh.getJson<{ html_url: string; author?: { login: string } }>(n.subject.url);
-    this.cache[infoKey(n)] = { url: rel.html_url, author: rel.author?.login, state: 'release' };
+    // subject.url comes from the API; getJson() refuses it unless it is on api.github.com.
+    const rel = await this.gh.getJson<{ html_url?: string; author?: { login: string } }>(n.subject.url);
+    this.cache[infoKey(n)] = { url: githubUrl(rel.html_url), author: rel.author?.login, state: 'release' };
   }
 }

@@ -4,6 +4,7 @@
   import Read from '~icons/octicon/read-16';
   import { inbox } from '../lib/inbox.svelte';
   import type { RepoGroup } from '../lib/types';
+  import { avatarUrl, repoUrl } from '../lib/urls';
   import Row from './Row.svelte';
 
   let { g }: { g: RepoGroup } = $props();
@@ -12,7 +13,9 @@
   const shown = $derived(inbox.shown(g));
   const hidden = $derived(g.items.length - shown.length);
   const nSel = $derived(g.items.filter((n) => inbox.selected.has(n.id)).length);
-  const avatar = $derived(g.repository.owner?.avatar_url);
+  // API data: only a github.com link and an image from GitHub's avatar host are rendered.
+  const avatar = $derived(avatarUrl(g.repository.owner?.avatar_url, 40));
+  const repoLink = $derived(repoUrl(g.repository));
   const more = $derived(
     collapsed
       ? null
@@ -44,8 +47,8 @@
         inbox.selectGroup(g.repo);
       }}
     />
-    {#if avatar}<img class="size-5 rounded" src="{avatar}&s=40" alt="" loading="lazy" />{/if}
-    <a class="font-semibold text-fg" href={g.repository.html_url} target="_blank" rel="noopener">{g.repo}</a>
+    {#if avatar}<img class="size-5 rounded" src={avatar} alt="" loading="lazy" />{/if}
+    <a class="font-semibold text-fg" href={repoLink} target="_blank" rel="noopener">{g.repo}</a>
     {#if inbox.doneMode}
       <span class="pill" title="notifications">{g.items.length}</span>
     {:else}
