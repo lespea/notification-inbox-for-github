@@ -38,16 +38,17 @@ fmt:
 run *args: build
     mkdir -p .dev-profile
     {{ pnpm }} exec web-ext run --source-dir {{ output }} --firefox "${FIREFOX:-firefoxdeveloperedition}" \
-        --firefox-profile .dev-profile --keep-profile-changes {{ args }}
+        --firefox-profile "$PWD/.dev-profile" --keep-profile-changes {{ args }}
 
 # Unsigned .xpi in dist/ for a permanent install in Developer Edition / Nightly
 # (about:config → xpinstall.signatures.required = false, then about:addons → Install Add-on From File)
-xpi: lint
+# Pass a folder your browser can see, e.g. `just xpi ~/Downloads` for a sandboxed (pwrap/bwrap) Firefox.
+xpi dest="dist": lint
     {{ pnpm }} exec wxt zip -b firefox
-    mkdir -p dist
-    cp ".output/notification-inbox-for-github-$(jq -r .version package.json)-firefox.zip" \
-        "dist/notification-inbox-for-github-$(jq -r .version package.json)-unsigned.xpi"
-    @ls -1 dist/*-unsigned.xpi | tail -1
+    mkdir -p "{{ dest }}"
+    v="$(jq -r .version package.json)"; \
+        cp ".output/notification-inbox-for-github-$v-firefox.zip" "{{ dest }}/notification-inbox-for-github-$v-unsigned.xpi" && \
+        echo "→ {{ dest }}/notification-inbox-for-github-$v-unsigned.xpi"
 
 # Extension zip + AMO source zip in .output/
 zip: lint

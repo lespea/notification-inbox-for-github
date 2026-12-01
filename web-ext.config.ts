@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { defineWebExtConfig } from 'wxt';
 
 // Runner config for `just dev`. "firefoxdeveloperedition" is web-ext's alias for the Developer
@@ -5,6 +6,8 @@ import { defineWebExtConfig } from 'wxt';
 export default defineWebExtConfig({
   binaries: { firefox: process.env.FIREFOX ?? 'firefoxdeveloperedition' },
   // Persistent dev profile (created by `just dev`) so the token and settings survive restarts.
-  firefoxProfile: '.dev-profile',
+  // Must be an absolute path: web-ext's launcher treats any value without a slash as a profile
+  // *name* (-P) instead of a directory (-profile), and Firefox then never starts.
+  firefoxProfile: resolve('.dev-profile'), // just runs recipes from the project root
   keepProfileChanges: true,
 });

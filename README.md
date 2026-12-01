@@ -73,17 +73,19 @@ just update    # bump mise.lock (project tools only) and npm deps within package
 mutating call is intercepted and never sent. `e2e` blocks them both in the page and at the
 network layer, and checks the guard works before pressing anything.
 
-The dev/test recipes use Firefox Developer Edition (`web-ext.config.ts`). Set
-`FIREFOX=/path/to/firefox` to use another build.
+The dev/test recipes launch Firefox Developer Edition directly (`web-ext.config.ts`), in its own
+profile, next to any Firefox you already have open. Set `FIREFOX=/path/to/firefox` to use another
+build. Do not point it at a sandbox wrapper: web-ext drives Firefox over a localhost debugger port
+and needs the project directory, and neither is reachable inside a network/home-isolating sandbox.
 
 ### Using it day to day before AMO approval
 
 Developer Edition (and Nightly) can install unsigned add-ons permanently:
 
 1. `about:config` → set `xpinstall.signatures.required` to `false`
-2. `just xpi`
+2. `just xpi` (or `just xpi ~/Downloads` if your Firefox is sandboxed and can only see some folders)
 3. `about:addons` → gear icon → "Install Add-on From File…" → pick
-   `dist/notification-inbox-for-github-<version>-unsigned.xpi`
+   `notification-inbox-for-github-<version>-unsigned.xpi`
 
 Repeat steps 2–3 to update; settings and token are kept. For a one-off session you can also
 use `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" →
