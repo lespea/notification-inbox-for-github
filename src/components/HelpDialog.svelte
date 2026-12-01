@@ -22,6 +22,7 @@
     [['R'], 'Mark whole repo read'],
     [['e'], 'Done (selection or focused)'],
     [['E'], 'Done for whole repo'],
+    [['A'], 'Done for everything listed (all that matches the filters)'],
     [['m'], 'Unsubscribe + done'],
     [['u'], 'Undo the Done / Unsubscribe actions its toast lists'],
     [['z', 'Z'], 'Collapse repo / expand all'],

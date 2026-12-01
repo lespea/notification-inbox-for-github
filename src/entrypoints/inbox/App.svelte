@@ -64,6 +64,7 @@
     R: focusedGroup((r) => !inbox.doneMode && inbox.markGroupRead(r)),
     e: () => inbox.markDone(inbox.targets()),
     E: focusedGroup((r) => inbox.markGroupDone(r)),
+    A: () => inbox.markAllDone(),
     m: () => inbox.unsubscribe(inbox.targets()),
     u: () => inbox.undo(),
     z: focusedGroup((r) => inbox.toggleCollapse(r)),

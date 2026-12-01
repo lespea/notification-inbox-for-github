@@ -31,8 +31,8 @@ A replacement for `github.com/notifications` built on the GitHub API:
 - Click anywhere on a row to open it (new tab, or background per settings); Ctrl/⌘-click or
   middle-click opens it in the background.
 - Filter chips (reason, type) and a text filter (title, repo, `#123`).
-- Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background), `x`, `*`, `r`, `R`, `e`, `E`, `m`,
-  `u` (undo), `h` (history), `z`/`Z`, `/`, `.`, `?`.
+- Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background), `x`, `*`, `r`, `R`, `e`, `E`, `A`
+  (done for everything listed), `m`, `u` (undo), `h` (history), `z`/`Z`, `/`, `.`, `?`.
 - Toolbar badge with the unread count, polled every 2 min (configurable).
 - `github.com/notifications`, the bell and `g n` all redirect to the inbox. Use
   `github.com/notifications?native=1` for GitHub's own page (stays native for that tab; `?native=0`

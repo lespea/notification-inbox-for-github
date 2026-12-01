@@ -996,6 +996,48 @@ if (fake) {
   );
 }
 
+// Last, because it empties the inbox: Shift+A marks everything listed done, and the one Undo toast
+// collects it together with what was done just before.
+if (fake) {
+  await dismissUndo();
+  await until(() => !$('.animate-spin'));
+  await press('Escape');
+  const before = rows().length;
+  const [a, b] = rows().map((r) => r.dataset.row);
+  const from = mutations.length;
+  await click($(`[data-row="${a}"] button[title^="Unsubscribe"]`));
+  await until(() => hasToast(/^Unsubscribed from 1 thread\(s\)/));
+  // (One configuration has only two threads left here: then A below is the Done that follows.)
+  if (before > 2) {
+    await click($(`[data-row="${b}"] button[title^="Done"]`));
+    step(
+      'Done after Unsubscribe: still one Undo toast, naming both',
+      (await until(() => hasToast(/^Marked 1 notification\(s\) done, unsubscribed from 1 thread\(s\)/))) &&
+        $$('[data-undo]').length === 1,
+      toastTexts().join(' | '),
+    );
+  }
+  await press('A');
+  const markedDone = () => mutations.slice(from).filter((m) => /^DELETE \/notifications\/threads\/\d+$/.test(m)).length;
+  step(
+    'A marks everything listed done',
+    (await until(() => rows().length === 0 && hasToast(/^Marked \d+ notification\(s\) done, unsubscribed from 1/))) &&
+      markedDone() >= before &&
+      hasToast(new RegExp(`^Marked ${markedDone() - 1} notification\\(s\\) done, unsubscribed from 1 thread\\(s\\)`)) &&
+      $$('[data-undo]').length === 1,
+    `${before} rows shown, ${markedDone()} requests; ${toastTexts().join(' | ')}`,
+  );
+  await press('u');
+  const resubscribed = () => mutations.slice(from).filter((m) => m.endsWith('/subscription {"ignored":false}'));
+  step(
+    'u takes all of it back: every row again, and only the unsubscribed thread is subscribed to again',
+    (await until(() => rows().length === before && resubscribed().length === 1)) &&
+      resubscribed()[0] === `PUT /notifications/threads/${a}/subscription {"ignored":false}` &&
+      !$('[data-undo]'),
+    `${rows().length} rows; ${resubscribed().join(' | ')}`,
+  );
+}
+
 console.log('\nintercepted (not sent):');
 for (const m of mutations) console.log(`  ${m}`);
 process.exit(0);
