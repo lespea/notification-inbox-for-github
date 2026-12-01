@@ -48,11 +48,15 @@ Element.prototype.scrollIntoView ??= () => {};
 
 const mutations = [];
 const badges = [];
+/** Set by a test to delay or replace API responses: async (method, url, opts) => Response | undefined. */
+let intercept = null;
 globalThis.fetch = async (url, opts = {}) => {
   const method = opts.method ?? 'GET';
   const read = method === 'GET' || String(url).endsWith('/graphql');
   if (!read)
     mutations.push(`${method} ${String(url).replace('https://api.github.com', '')}${opts.body ? ` ${opts.body}` : ''}`);
+  const forced = await intercept?.(method, String(url), opts);
+  if (forced) return forced;
   if (fake) {
     const r = fake.handle(method, String(url), opts.body ?? null, opts.headers);
     return new Response(r.body, { status: r.status, headers: r.headers });
@@ -349,6 +353,94 @@ if (groupRead) {
 }
 
 if (!showRead) step('badge updates pushed', badges.length > 0, `last=${badges.at(-1)}`);
+
+// Settings changed while a load is in flight: the list request is held open, the setting changed,
+// then the request released. What that request brings back answers the old settings and must not
+// be shown; one follow-up load under the new settings must be.
+if (fake) {
+  const lists = []; // every list request: "<Authorization> <query>"
+  let gate = null;
+  intercept = async (method, url, opts) => {
+    const mine = opts.headers.Authorization === `Bearer ${token}`;
+    if (method === 'GET' && new URL(url).pathname === '/notifications') {
+      lists.push(`${opts.headers.Authorization} ${new URL(url).search}`);
+      const held = gate;
+      gate = null;
+      await held?.promise;
+      if (!mine) return new Response('[]'); // another account: an empty inbox
+    } else if (!mine) return new Response('{"message":"Not Found"}', { status: 404 });
+  };
+  const idle = async () => {
+    await until(() => !$('.animate-spin'));
+    await wait(50);
+  };
+  /** Start a refresh and hold its list request open; resolves to the function that releases it. */
+  const hold = async () => {
+    await idle();
+    const sent = lists.length;
+    gate = Promise.withResolvers();
+    const { resolve } = gate;
+    await press('.');
+    await until(() => lists.length > sent);
+    return resolve;
+  };
+  const text = () => document.body.textContent;
+
+  if (workflow === 'read') {
+    const want = !store.showRead;
+    const box = $$('label')
+      .find((l) => l.textContent.includes('Show read'))
+      .querySelector('input');
+    const release = await hold();
+    const sent = lists.length;
+    await press('.'); // more refreshes while it is in flight: together with the setting, one follow-up
+    await press('.');
+    box.checked = want;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(50);
+    release();
+    await idle();
+    step(
+      '"Show read" toggled during a load: the list follows the setting',
+      store.showRead === want && !!rowByTitle('Support ARM64') === want,
+    );
+    step(
+      '...after exactly one follow-up load',
+      lists.length === sent + 1 && lists.at(-1).includes(`all=${want}`),
+      lists.slice(sent - 1).join(', '),
+    );
+  }
+
+  await refresh();
+  const before = rows().length;
+  let release = await hold();
+  await storage.set({ token: '' });
+  await wait(50);
+  release();
+  await idle();
+  step(
+    'token removed during a load: the list stays empty, with the notice',
+    before > 0 && rows().length === 0 && text().includes('No GitHub token configured'),
+    `${before} -> ${rows().length} rows`,
+  );
+  step('...and the header is not left "Loading…"', !$('header').textContent.includes('Loading'));
+  await storage.set({ token });
+  step('token back: the notifications are too', await until(() => rows().length === before));
+
+  release = await hold();
+  await storage.set({ token: 'other-token' });
+  await wait(50);
+  release();
+  await idle();
+  step(
+    "token switched during a load: the previous account's notifications are not shown",
+    rows().length === 0 && text().includes('All caught up') && lists.at(-1).startsWith('Bearer other-token'),
+    `${rows().length} rows, last list request: ${lists.at(-1)}`,
+  );
+  await storage.set({ token });
+  step('token switched back: notifications return', await until(() => rows().length > 0));
+  intercept = null;
+}
 
 console.log('\nintercepted (not sent):');
 for (const m of mutations) console.log(`  ${m}`);

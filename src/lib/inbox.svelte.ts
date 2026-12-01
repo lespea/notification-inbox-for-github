@@ -141,23 +141,34 @@ class Inbox {
   }
 
   #pollTimer: ReturnType<typeof setInterval> | undefined;
+  /**
+   * Bumped when the token, workflow or "show read" changes. A fetch started under an older epoch
+   * answers settings that no longer apply, so what it brings back (list or error) is discarded.
+   */
+  #epoch = 0;
+  /** A load asked for while one was in flight (the value is its `full`); it runs once that ends. */
+  #queued: boolean | null = null;
 
   applySettings(s: Settings, first = false) {
     const prev = this.settings;
     this.settings = s;
-    if (first || s.token !== prev.token) {
-      this.#gh = s.token ? new GitHub(s.token) : null;
-      this.info = {};
-      this.#enricher = this.#gh ? new Enricher(this.#gh, this.info) : null;
-      this.items = {};
-      this.#localRead.clear();
-      this.selected.clear();
-      this.notice = this.#gh
-        ? null
-        : { text: 'No GitHub token configured. ', settingsLink: 'Open settings', after: ' to add one.' };
-      this.load(true);
-    } else if (s.showRead !== prev.showRead || s.workflow !== prev.workflow) {
-      this.load(true);
+    const tokenChanged = first || s.token !== prev.token;
+    if (tokenChanged || s.showRead !== prev.showRead || s.workflow !== prev.workflow) {
+      this.#epoch++;
+      if (tokenChanged) {
+        this.#gh = s.token ? new GitHub(s.token) : null;
+        this.info = {};
+        this.#enricher = this.#gh ? new Enricher(this.#gh, this.info) : null;
+        this.items = {};
+        this.truncated = false;
+        this.#localRead.clear();
+        this.selected.clear();
+        this.notice = this.#gh
+          ? null
+          : { text: 'No GitHub token configured. ', settingsLink: 'Open settings', after: ' to add one.' };
+        if (!this.#gh) this.status = ''; // nothing will load
+      }
+      this.load(true); // queued behind a load already in flight, whose result is now stale
     }
     if (first || s.pollMinutes !== prev.pollMinutes) {
       clearInterval(this.#pollTimer);
@@ -168,13 +179,40 @@ class Inbox {
   /**
    * full=true replaces the list with what the server says. full=false (auto-refresh) adds and
    * updates items but keeps rows you marked read in place, so the list doesn't jump under you.
+   *
+   * One fetch runs at a time. Loads asked for meanwhile collapse into a single follow-up (full if
+   * any of them was), so a settings change during a load is always followed by a load under the
+   * new settings.
    */
   async load(full: boolean) {
-    if (!this.#gh || this.loading) return;
+    if (!this.#gh) return;
+    if (this.loading) {
+      this.#queued = this.#queued || full;
+      return;
+    }
     this.loading = true;
+    let fresh = false;
+    try {
+      for (let next: boolean | null = full; next !== null && this.#gh; next = this.#queued) {
+        this.#queued = null;
+        if (await this.#fetch(this.#gh, next)) fresh = true;
+      }
+    } finally {
+      this.#queued = null;
+      this.loading = false;
+    }
+    // Details (state, author) fill in after the spinner stops. A load that starts meanwhile is
+    // fine: the enricher skips what another run is already fetching.
+    if (fresh) await this.#enricher?.run(Object.values(this.items)).catch((e) => console.error(e));
+  }
+
+  /** One fetch under the current settings. False if it failed or the settings changed under it. */
+  async #fetch(gh: GitHub, full: boolean): Promise<boolean> {
+    const epoch = this.#epoch;
     this.status = 'Loading…';
     try {
-      const { items, truncated, gone } = await fetchInbox(this.#gh, this.settings, this.#opened);
+      const { items, truncated, gone } = await fetchInbox(gh, this.settings, this.#opened);
+      if (epoch !== this.#epoch) return false;
       if (gone.length) this.#forgetOpened(gone);
       const next: Record<string, Thread> = {};
       for (const n of items) {
@@ -212,9 +250,9 @@ class Inbox {
         : null;
       this.status = `Updated ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
       this.#pushBadge();
-      this.loading = false;
-      await this.#enricher?.run(Object.values(this.items));
+      return true;
     } catch (e) {
+      if (epoch !== this.#epoch) return false;
       console.error(e);
       const err = e as { status?: number; message?: string };
       if (err.status === 401) {
@@ -223,8 +261,7 @@ class Inbox {
         this.toast(`Refresh failed: ${err.message}`, 'error');
       }
       this.status = 'Error';
-    } finally {
-      this.loading = false;
+      return false;
     }
   }
 
