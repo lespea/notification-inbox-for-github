@@ -84,7 +84,8 @@ just update    # bump mise.lock (project tools only) and npm deps within package
 ### Secrets (fnox)
 
 `fnox.toml` holds three age-encrypted secrets, decrypted on demand by
-[fnox](https://github.com/jdx/fnox) (installed by `mise install`; needs your age key):
+[fnox](https://github.com/jdx/fnox) (installed by `mise install`; needs your age key). The file is
+local to your checkout: it is git-ignored and never committed, so create your own with `fnox set`.
 
 | Secret                             | Used by                                                                                                                                                              |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -159,8 +160,8 @@ Repeat steps 2–3 to update; settings and token are kept. For a one-off session
 ## Publishing to addons.mozilla.org
 
 One-time: make an AMO account and API key at <https://addons.mozilla.org/developers/addon/api/key/>
-and store them with `fnox set API_JWT_ISSUER` / `fnox set API_JWT_SECRET` (already done in this
-repo).
+and store them with `fnox set API_JWT_ISSUER` / `fnox set API_JWT_SECRET` (in your local,
+git-ignored `fnox.toml`).
 
 Each release:
 
