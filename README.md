@@ -109,10 +109,10 @@ need fnox. To rotate the dev token, clear it in the dev profile's settings page 
 
 Two test drivers, each runnable against your real notifications or against a fake GitHub:
 
-| | live (your token) | fixtures (no token, exact checks) |
-|---|---|---|
-| fast, simulated DOM (`tests/smoke.mjs`) | `just smoke` | `just smoke-fixtures` |
-| real headless Firefox (`tests/firefox.mjs`) | `just e2e` | `just e2e-fixtures` |
+|                                             | live (your token) | fixtures (no token, exact checks) |
+| ------------------------------------------- | ----------------- | --------------------------------- |
+| fast, simulated DOM (`tests/smoke.mjs`)     | `just smoke`      | `just smoke-fixtures`             |
+| real headless Firefox (`tests/firefox.mjs`) | `just e2e`        | `just e2e-fixtures`               |
 
 **Live** runs only read from GitHub: every mutating call is intercepted and never sent. `e2e` blocks
 them both in the page and at the network layer, and checks the guard works before pressing anything.
