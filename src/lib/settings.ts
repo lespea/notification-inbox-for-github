@@ -21,6 +21,10 @@ export interface Settings {
   markReadOnOpen: boolean;
   /** Read workflow only: also list read notifications (the API can't exclude done ones). */
   showRead: boolean;
+  /** Keep a local, searchable history of every notification the inbox lists (src/lib/history.ts). */
+  historyEnabled: boolean;
+  /** Days a thread stays in the history after the inbox last listed it. */
+  historyDays: number;
 }
 
 export const DEFAULTS: Settings = {
@@ -32,6 +36,8 @@ export const DEFAULTS: Settings = {
   openInBackground: false,
   markReadOnOpen: true,
   showRead: false,
+  historyEnabled: true,
+  historyDays: 365,
 };
 
 export async function getSettings(): Promise<Settings> {

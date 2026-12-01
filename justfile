@@ -142,9 +142,9 @@ ci: zip reproducible unit smoke-fixtures e2e-fixtures
 reproducible: zip
     mise exec -- scripts/check-reproducible.sh
 
-[doc('Unit tests for the API client and URL helpers (node:test, no build, no network)')]
+[doc('Unit tests for the API client, URL helpers and history store (node:test, no build, no network)')]
 unit:
-    {{ pnpm }} exec node --test tests/unit.mjs
+    {{ pnpm }} exec node --test tests/unit.mjs tests/history.unit.mjs
 
 [doc('Fast headless-DOM tests against the fake GitHub (every workflow and scenario)')]
 smoke-fixtures: build
