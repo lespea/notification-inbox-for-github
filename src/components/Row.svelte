@@ -94,6 +94,11 @@
           >{activityText(info.latest)}</span
         >
       {/if}
+      {#if n.unread && info.newCount}
+        <span data-new class="font-semibold text-fg" title="Comments, reviews, pushes and state changes since you last opened it"
+          >{info.newCount} new</span
+        >
+      {/if}
     </div>
   </div>
   <time class="min-w-11 text-right text-xs text-muted" datetime={n.updated_at} title={new Date(n.updated_at).toLocaleString()}>

@@ -30,6 +30,11 @@ export interface SubjectInfo {
   state?: SubjectState;
   /** Issues and pull requests: the latest comment, review, push or state change. */
   latest?: Activity;
+  /**
+   * How much of that activity there has been since you last opened the thread on GitHub. Only for
+   * threads you have opened before: the rest have no "last read" to count from.
+   */
+  newCount?: number;
 }
 
 export interface RepoGroup {

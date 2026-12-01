@@ -55,6 +55,18 @@ export function lastItem(pr: boolean, text = false): string {
   return `last:timelineItems(last:1,itemTypes:${pr ? '$pt' : '$it'}){nodes{${items.join(' ')}}}`;
 }
 
+const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
+
+/**
+ * Selection (inside an issueOrPullRequest) counting the activity since `since`, as `new`. Empty
+ * unless `since` is an ISO time: it comes from response data and becomes part of the query text.
+ */
+export function newSince(pr: boolean, since: string | null | undefined): string {
+  if (!since || !ISO_TIME.test(since)) return '';
+  const [type, types] = pr ? ['PullRequest', '$pt'] : ['Issue', '$it'];
+  return `... on ${type}{new:timelineItems(since:"${since}",itemTypes:${types}){totalCount}}`;
+}
+
 /** What lastItem() selects, for any of its item types. */
 export interface TimelineItem {
   __typename: string;

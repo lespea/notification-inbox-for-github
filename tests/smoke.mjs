@@ -220,6 +220,10 @@ if (exp) {
   step('latest activity: who commented', latest('Crash on startup') === 'alice commented', latest('Crash on startup'));
   step('...a review reads as what it decided', latest('Add retry') === 'carol approved', latest('Add retry'));
   step('...the close that ends a merge reads as merged', latest('Bump tokio') === 'bob merged', latest('Bump tokio'));
+  // "Add retry" was opened before its last push and review; "Crash on startup" never was.
+  const fresh = (title) => rowByTitle(title)?.querySelector('[data-new]')?.textContent ?? null;
+  step('activity since the thread was last opened is counted', fresh('Add retry') === '2 new', fresh('Add retry'));
+  step('...not for a thread never opened', fresh('Crash on startup') === null, fresh('Crash on startup'));
   if (scenario === 'default') {
     step('answered discussion shows as answered', !!rowByTitle('Roadmap for 2027')?.querySelector('.text-open'));
   }

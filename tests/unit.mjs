@@ -8,7 +8,7 @@
 // (and why auth.ts imports its neighbours with the `.ts` extension).
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { activityText, lastItem, TIMELINE_VARS, toActivity } from '../src/lib/activity.ts';
+import { activityText, lastItem, newSince, TIMELINE_VARS, toActivity } from '../src/lib/activity.ts';
 import { ApiError, GitHub } from '../src/lib/api.ts';
 import {
   Auth,
@@ -1140,4 +1140,26 @@ test('lastItem() selects from the item types the query variables carry', () => {
   assert.ok(!lastItem(false).includes('PullRequestReview'), 'an issue has no reviews to select');
   // What a comment says is only fetched when asked for (the peek), not for every row.
   assert.ok(!lastItem(true).includes('bodyText') && lastItem(true, true).includes('bodyText'));
+});
+
+test('newSince() counts from an ISO time only (it becomes query text)', () => {
+  assert.equal(
+    newSince(false, '2026-11-30T10:00:00Z'),
+    '... on Issue{new:timelineItems(since:"2026-11-30T10:00:00Z",itemTypes:$it){totalCount}}',
+  );
+  assert.equal(
+    newSince(true, '2026-11-30T10:00:00.123Z'),
+    '... on PullRequest{new:timelineItems(since:"2026-11-30T10:00:00.123Z",itemTypes:$pt){totalCount}}',
+  );
+  for (const since of [
+    null,
+    undefined,
+    '',
+    'yesterday',
+    '2026-11-30',
+    '2026-11-30T10:00:00Z"){id}#',
+    '2026-11-30T10:00:00+01:00',
+  ]) {
+    assert.equal(newSince(true, since), '', String(since));
+  }
 });

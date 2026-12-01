@@ -1,6 +1,6 @@
 // Fetches state (open/merged/closed/draft…), author, canonical URL and latest activity for
 // notifications. Issues/PRs/discussions are batched into GraphQL queries; releases use REST.
-import { lastItem, TIMELINE_VARIABLES, TIMELINE_VARS, type Timeline, toActivity } from './activity';
+import { lastItem, newSince, TIMELINE_VARIABLES, TIMELINE_VARS, type Timeline, toActivity } from './activity';
 import { type GitHub, runPool } from './api';
 import type { SubjectInfo, Thread } from './types';
 import { githubUrl, type SubjectRef, subjectRef } from './urls';
@@ -26,6 +26,7 @@ type Node =
       url: string;
       author: { login: string } | null;
       last?: Timeline | null;
+      new?: { totalCount: number } | null;
     }
   | {
       __typename: 'PullRequest';
@@ -34,6 +35,7 @@ type Node =
       url: string;
       author: { login: string } | null;
       last?: Timeline | null;
+      new?: { totalCount: number } | null;
     }
   | {
       __typename: 'Discussion';
@@ -53,6 +55,7 @@ function toInfo(node: Node | null | undefined): SubjectInfo {
         ...base,
         state: node.state === 'OPEN' ? 'open' : node.stateReason === 'NOT_PLANNED' ? 'not_planned' : 'completed',
         latest: toActivity(node.last),
+        newCount: node.new?.totalCount || undefined,
       };
     case 'PullRequest':
       return {
@@ -60,6 +63,7 @@ function toInfo(node: Node | null | undefined): SubjectInfo {
         state:
           node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : node.isDraft ? 'draft' : 'open',
         latest: toActivity(node.last, node.state === 'MERGED'),
+        newCount: node.new?.totalCount || undefined,
       };
     case 'Discussion':
       return { ...base, state: node.closed ? 'closed' : node.isAnswered ? 'answered' : 'open' };
@@ -109,10 +113,12 @@ export class Enricher {
     for (const { ref, list } of byRepo.values()) {
       q += `r${ri}:repository(owner:${JSON.stringify(ref.owner)},name:${JSON.stringify(ref.name)}){`;
       list.forEach(({ n, ref: r }, ni) => {
+        // Per thread: how much has happened since it was last read, which differs for each.
+        const since = newSince(r.kind === 'pulls', n.last_read_at);
         q +=
           r.kind === 'discussions'
             ? `n${ni}:discussion(number:${r.number}){...D}`
-            : `n${ni}:issueOrPullRequest(number:${r.number}){...IP}`;
+            : `n${ni}:issueOrPullRequest(number:${r.number}){...IP${since && ` ${since}`}}`;
         slots.push({ n, r: `r${ri}`, a: `n${ni}` });
       });
       q += '}';

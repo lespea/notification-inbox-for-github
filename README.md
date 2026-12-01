@@ -27,8 +27,9 @@ A replacement for `github.com/notifications` built on the GitHub API:
   filters active those are single API calls, bounded by the newest timestamp shown, so anything that
   arrives later stays unread).
 - Open/merged/closed/draft state and author on every row, and for issues and pull requests who did
-  what last ("alice commented", "carol approved", "bob merged"), all from one batched GraphQL query.
-  Unread items link straight to the latest comment.
+  what last ("alice commented", "carol approved", "bob merged") and how much is new since you last
+  opened the thread ("3 new"), all from one batched GraphQL query. Unread items link straight to the
+  latest comment.
 - Click anywhere on a row to open it (new tab, or background per settings); Ctrl/⌘-click or
   middle-click opens it in the background.
 - Filter chips (reason, type) and a text filter (title, repo, `#123`).

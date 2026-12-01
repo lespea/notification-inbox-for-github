@@ -46,6 +46,8 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
 
   /** GraphQL nodes by "owner/name#number". */
   const nodes = {};
+  /** When each item of a thread's timeline happened (ISO times), by the same key. */
+  const timelines = {};
   const threads = [];
   let nextId = 1001;
   /**
@@ -72,7 +74,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
   const add = (
     full,
     ownerId,
-    { type, number, title, state, reason = 'subscribed', ago, read = false, events = [] },
+    { type, number, title, state, reason = 'subscribed', ago, read = false, readAgo = null, events = [] },
   ) => {
     const r = repo(full, ownerId);
     const id = String(nextId++);
@@ -84,7 +86,9 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
       unread: !read,
       reason,
       updated_at: iso(ago),
-      last_read_at: read ? iso(ago - MIN) : null,
+      // `readAgo`: opened on GitHub that long ago, and unread again since. Without it an unread
+      // thread was never opened, as GitHub reports most of them.
+      last_read_at: readAgo !== null ? iso(readAgo) : read ? iso(ago - MIN) : null,
       subject: { title, url: subjectUrl, latest_comment_url: comment, type },
       repository: r,
       url: `${API}/notifications/threads/${id}`,
@@ -94,6 +98,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     const base = { url: `https://github.com/${full}/${htmlKind}/${number}`, author: { login: `user${number}` } };
     // Oldest first, as given. `last` is what `last:timelineItems(last:1, …)` selects.
     const last = { nodes: events.slice(-1).map(timelineItem) };
+    timelines[`${full}#${number}`] = events.map((e) => iso(e.ago));
     if (type === 'Issue') {
       nodes[`${full}#${number}`] = {
         __typename: 'Issue',
@@ -145,6 +150,8 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     state: 'open',
     reason: 'review_requested',
     ago: 20 * MIN,
+    // Read after bob's comment; the push and the review are new.
+    readAgo: 30 * MIN,
     events: [
       { type: 'IssueComment', by: 'bob', ago: 50 * MIN, text: 'Could you add a test?' },
       { type: 'PullRequestCommit', by: 'user102', ago: 25 * MIN, text: 'Add a test for the retry budget' },
@@ -301,11 +308,18 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     starts.forEach((m, i) => {
       const block = query.slice(m.index + m[0].length, starts[i + 1]?.index ?? query.length);
       const out = {};
-      for (const f of block.matchAll(/(n\d+):(issueOrPullRequest|discussion)\(number:(\d+)\)/g)) {
-        const node = nodes[`${m[2]}/${m[3]}#${f[3]}`];
+      // A node may ask how much of its timeline is newer than a time: `new:timelineItems(since:…)`.
+      const nodeRe =
+        /(n\d+):(issueOrPullRequest|discussion)\(number:(\d+)\)\{(?:\.\.\.\w+ \.\.\. on (\w+)\{new:timelineItems\(since:"([^"]+)")?/g;
+      for (const f of block.matchAll(nodeRe)) {
+        const key = `${m[2]}/${m[3]}#${f[3]}`;
+        const node = nodes[key];
         const fits =
           node && (f[2] === 'discussion' ? node.__typename === 'Discussion' : node.__typename !== 'Discussion');
-        out[f[1]] = fits ? node : null;
+        // The count sits in a type condition (`... on Issue`), and only applies to a node of that type.
+        const counted = fits && f[5] && f[4] === node.__typename;
+        const fresh = counted ? { new: { totalCount: timelines[key].filter((at) => at >= f[5]).length } } : {};
+        out[f[1]] = fits ? { ...node, ...fresh } : null;
       }
       data[m[1]] = out;
     });
