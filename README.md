@@ -165,9 +165,21 @@ repo).
 Each release:
 
 ```sh
-just bump      # patch version in package.json (AMO needs a new version per upload)
-just publish   # lint, zip extension + sources, submit as a public (listed) add-on
+just release          # or: just release minor | major | 1.2.3
+# wait for the Release workflow (it prints the gh run watch command)
+just publish          # submit that version to AMO
 ```
+
+- `just release` runs `just ci` on a clean, up-to-date `main`, bumps `package.json` (AMO needs a
+  new, higher version for every upload; it doesn't care about git tags), commits `Release vX.Y.Z`,
+  tags it and pushes both.
+- The tag's workflow (`.github/workflows/release.yml`, no secrets) reruns all of CI on that commit
+  and creates a **GitHub Release** with the extension zip, the AMO source zip, an unsigned `.xpi`
+  and `SHA256SUMS`.
+- `just publish` only runs on that tagged commit with a clean tree, once the tag is on GitHub and
+  its Release exists (so CI passed). It also requires that the zips it just built have the same
+  contents as the Release's, so what goes to AMO is what CI checked. The AMO keys are decrypted from
+  fnox only for the upload and never leave your machine; there are none in GitHub.
 
 `just publish` uploads the source zip that AMO requires for bundled code, plus the listing text,
 categories, license and reviewer notes (including build steps) from `amo-metadata.json`. Edit the

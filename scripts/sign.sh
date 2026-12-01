@@ -12,13 +12,13 @@ channel="${1:?usage: sign.sh listed|unlisted}"
 export WEB_EXT_API_KEY="$API_JWT_ISSUER" WEB_EXT_API_SECRET="$API_JWT_SECRET"
 unset API_JWT_ISSUER API_JWT_SECRET
 
-shopt -s nullglob
-sources=(.output/*-sources.zip)
-[[ ${#sources[@]} -eq 1 ]] || {
-  echo "expected exactly one sources zip in .output/, found ${#sources[@]}" >&2
+# .output/ keeps zips from earlier versions too; take this version's.
+sources=".output/notification-inbox-for-github-$(jq -r .version package.json)-sources.zip"
+[[ -f $sources ]] || {
+  echo "$sources not found (run just zip)" >&2
   exit 1
 }
 
-args=(--source-dir .output/firefox-mv3 --artifacts-dir dist --channel "$channel" --upload-source-code "${sources[0]}")
+args=(--source-dir .output/firefox-mv3 --artifacts-dir dist --channel "$channel" --upload-source-code "$sources")
 [[ $channel == listed ]] && args+=(--amo-metadata amo-metadata.json)
 exec pnpm exec web-ext sign "${args[@]}"
