@@ -254,6 +254,22 @@ if (fixtures) {
     await evaluate(`document.body.textContent.includes('Authenticated as octocat (scopes: notifications, repo)')`),
   );
 }
+const historySection = `document.querySelector('[data-history-settings]')`;
+step(
+  'options page: history section right after the token section, on by default, says what is stored where',
+  await until(
+    `(() => {
+      const sec = ${historySection};
+      const box = sec?.querySelector('input[type=checkbox]');
+      const days = sec?.querySelector('input[type=number]');
+      return !!sec && sec.previousElementSibling?.querySelector('h2')?.textContent === 'GitHub token' &&
+        box.checked && days.value === '365' &&
+        /private repositories/.test(sec.textContent) && /never sent anywhere/.test(sec.textContent) &&
+        /Nothing stored/.test(sec.textContent);
+    })()`,
+    5000,
+  ),
+);
 // The stored token must never be echoed back into the page: empty input, masked hint only.
 const storedToken = () => evaluate(`browser.storage.local.get('token').then((r) => r.token ?? '')`);
 const savedToken = await storedToken();
@@ -718,6 +734,65 @@ if (fixtures) {
   step('...and still listed after a reload', await until(rowSel(doneId, ':not([data-unread])'), 15_000));
 }
 const recorded = JSON.parse(await evaluate(`JSON.stringify(window.__mutations)`));
+
+// The history on the settings page: its size, Clear (with Cancel), and Off, which deletes it.
+if (fixtures) {
+  const stored = (await historyRecords()).length;
+  await goExt('options.html');
+  step(
+    'options page shows how much history is stored',
+    await until(`${historySection}.textContent.includes('${stored} thread(s) stored, the oldest last seen')`, 5000),
+    `${stored} records`,
+  );
+  console.log(`  screenshot: ${await screenshot('options-history')}`);
+  const clickIn = (label) =>
+    evaluate(
+      `([...${historySection}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)}).click(), true)`,
+    );
+  await clickIn('Clear history');
+  step(
+    'Clear history asks first, in the page',
+    await until(
+      `!!document.querySelector('[data-history-confirm]')?.textContent.includes('Delete all ${stored} thread(s)')`,
+      3000,
+    ),
+  );
+  await clickIn('Cancel');
+  await wait(200);
+  step(
+    'Cancel keeps it',
+    (await evaluate(`!document.querySelector('[data-history-confirm]')`)) && (await historyRecords()).length === stored,
+  );
+  await evaluate(`(${historySection}.querySelector('input[type=checkbox]').click(), true)`);
+  step(
+    'turning it off asks first, and stays on until confirmed',
+    (await until(
+      `!!document.querySelector('[data-history-confirm]')?.textContent.includes('Turn off the history and delete ${stored} thread(s)?')`,
+      3000,
+    )) &&
+      (await evaluate(`${historySection}.querySelector('input[type=checkbox]').checked`)) &&
+      (await evaluate(`browser.storage.local.get('historyEnabled').then((r) => r.historyEnabled !== false)`)),
+  );
+  await clickIn('Delete');
+  step(
+    'Delete turns it off and deletes the history',
+    (await until(`${historySection}.textContent.includes('Nothing stored')`, 5000)) &&
+      (await evaluate(`browser.storage.local.get('historyEnabled').then((r) => r.historyEnabled === false)`)) &&
+      (await historyRecords()).length === 0 &&
+      !(await evaluate(`${historySection}.querySelector('input[type=checkbox]').checked`)),
+  );
+  await goExt('inbox.html');
+  await until(`document.querySelectorAll('[data-row]').length > 0`, 15_000);
+  await key('h');
+  step(
+    'history off: no History link, h does nothing',
+    await evaluate(`!document.querySelector('[data-nav-history]') && !document.querySelector('[data-history]')`),
+  );
+  await key('.');
+  await until(`!document.querySelector('.animate-spin')`, 10_000);
+  await wait(500);
+  step('history off: nothing is recorded', (await historyRecords()).length === 0);
+}
 
 // Fixtures: nothing below needs the token, and the settings page embedded in about:addons (last
 // step) makes its GET /user from a browser the BiDi intercept doesn't cover, so with a token set

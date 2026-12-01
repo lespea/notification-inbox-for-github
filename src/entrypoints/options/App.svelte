@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { browser } from 'wxt/browser';
+  import HistorySettings from '../../components/HistorySettings.svelte';
   import { GitHub } from '../../lib/api';
   import { DEFAULTS, getSettings, inboxUrl, type Settings, setSettings } from '../../lib/settings';
 
@@ -170,6 +171,8 @@
     </p>
     <p class="text-xs text-muted">Stored only in this browser profile's extension storage and sent only to api.github.com.</p>
   </section>
+
+  <HistorySettings />
 
   <section class="mb-4 space-y-2 rounded-lg border border-line p-4">
     <h2 class="mb-2 text-base font-semibold">Behaviour</h2>
