@@ -17,7 +17,14 @@ unzip -q "$zip" -d "$tmp/src"
 (
   cd "$tmp/src"
   mise trust --quiet mise.toml
-  mise install --quiet
+  # --locked: exactly what mise.lock pins, with no lookups. Without it mise re-resolves fnox's
+  # release signatures for every platform over the network (even with the tool disabled, as in
+  # CI), and that fetch fails now and then: "failed to resolve fnox ...: bundle is not valid JSON".
+  # --locked also judges the tools of this machine's global mise config, which the project's
+  # lockfile doesn't know; a reviewer's clean machine has none, so leave that config out here.
+  : >"$tmp/mise-global.toml"
+  export MISE_GLOBAL_CONFIG_FILE="$tmp/mise-global.toml"
+  mise install --locked --quiet
   mise exec -- pnpm install --frozen-lockfile --silent
   mise exec -- pnpm exec wxt build -b firefox >/dev/null
 )
