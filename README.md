@@ -1,5 +1,7 @@
 # Notification Inbox for GitHub (Firefox)
 
+This extension is for desktop Firefox only; Firefox for Android is not supported.
+
 A replacement for `github.com/notifications` built on the GitHub API:
 
 - **Every** unread notification, grouped by repo (groups ordered by latest activity). Up to N per

@@ -87,6 +87,11 @@ export default defineConfig({
         strict_min_version: '140.0',
         data_collection_permissions: { required: ['none'] },
       },
+      // The extension is for desktop Firefox only (it uses browser.windows, for one), and
+      // amo-metadata.json lists it for "firefox" alone. This key is not a claim of Android
+      // support: it is here because Mozilla's add-on linter otherwise applies gecko's 140 to
+      // Android as well and warns that data_collection_permissions needs Firefox for Android 142
+      // (KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION), which fails `just lint`.
       gecko_android: { strict_min_version: '142.0' },
     },
   }),
