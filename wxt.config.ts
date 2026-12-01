@@ -44,13 +44,30 @@ function relativePaths(): Plugin {
   };
 }
 
+/**
+ * Content-Security-Policy for the extension's own pages (inbox, options, background). The code
+ * only ever sends the token to api.github.com (src/lib/api.ts); this makes the browser enforce it
+ * too: no connection to any other host, images only from the extension and GitHub's avatar host,
+ * scripts and styles only from the extension's own files (so no inline `style="…"` attributes:
+ * set styles through classes or the CSSOM).
+ */
+const EXTENSION_PAGES_CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' https://avatars.githubusercontent.com",
+  'connect-src https://api.github.com',
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ');
+
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-svelte'],
   // Explicit imports everywhere so Biome / svelte-check see every identifier.
   imports: false,
   manifestVersion: 3,
-  manifest: {
+  manifest: (env) => ({
     name: NAME,
     description:
       'A fast, repo-grouped replacement for github.com/notifications: every notification, instant done / mark-read, keyboard driven.',
@@ -59,6 +76,11 @@ export default defineConfig({
     permissions: ['storage', 'alarms'],
     host_permissions: ['https://api.github.com/*', 'https://github.com/*'],
     action: { default_title: 'GitHub notifications', default_icon: '/icon.svg' },
+    // Every built extension (release builds and `wxt build --mode development`) gets the strict
+    // policy. The dev server (`just dev`) is left with WXT's own dev policy: its pages load
+    // scripts from and keep a WebSocket to localhost for hot reloading, and Vite injects styles
+    // inline, all of which the strict policy forbids.
+    ...(env.command === 'serve' ? {} : { content_security_policy: { extension_pages: EXTENSION_PAGES_CSP } }),
     browser_specific_settings: {
       gecko: {
         id: '{fcfc5f20-28ba-4bc5-9b5e-fba642c28708}',
@@ -67,7 +89,7 @@ export default defineConfig({
       },
       gecko_android: { strict_min_version: '142.0' },
     },
-  },
+  }),
   vite: (env) => ({
     // Dev builds only (`just dev`, output in .output/firefox-mv3-dev): a GitHub token to seed into
     // an empty profile. Production builds always get '' so a token can't end up in a release.
