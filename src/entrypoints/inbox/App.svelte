@@ -3,6 +3,7 @@
   import { browser } from 'wxt/browser';
   import Check from '~icons/octicon/check-16';
   import Sync from '~icons/octicon/sync-16';
+  import X from '~icons/octicon/x-12';
   import BulkBar from '../../components/BulkBar.svelte';
   import Chips from '../../components/Chips.svelte';
   import HelpDialog from '../../components/HelpDialog.svelte';
@@ -239,12 +240,15 @@
       {t.msg}
     </div>
   {/each}
-  {#each inbox.undos as u (u.id)}
+  {#if inbox.undoable}
     <div class="flex max-w-[420px] items-center gap-3 rounded-md border border-line bg-subtle px-3.5 py-2 shadow-lg" data-undo>
-      <span class="flex-1">{u.msg}</span>
-      <button type="button" class="btn btn-sm" title="Undo (u)" onclick={() => inbox.undo(u.id)}>Undo</button>
+      <span class="flex-1">{inbox.undoable.msg}</span>
+      <button type="button" class="btn btn-sm" title="Undo (u)" onclick={() => inbox.undo()}>Undo</button>
+      <button type="button" class="icon-btn" title="Dismiss" aria-label="Dismiss" onclick={() => inbox.dismissUndo()}>
+        <X class="size-3" />
+      </button>
     </div>
-  {/each}
+  {/if}
 </div>
 
 <HelpDialog bind:this={help} />

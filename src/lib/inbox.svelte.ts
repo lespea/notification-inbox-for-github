@@ -27,10 +27,13 @@ import { latestCommentUrl, subjectHtmlUrl, subjectNumber } from './urls';
 
 export type Notice = { text: string; settingsLink?: string; after?: string };
 export type Toast = { id: number; msg: string; kind: 'info' | 'error' };
-/** A Done / Unsubscribe that can still be taken back: the threads it removed (only those that worked). */
-export type Undo = { id: number; msg: string; kind: 'done' | 'unsubscribe'; items: Thread[]; gh: GitHub };
+/**
+ * The Done / Unsubscribe actions that can still be taken back, together: the threads they removed
+ * (only those that worked), and which of them were unsubscribed from as well.
+ */
+export type Undo = { msg: string; done: Thread[]; unsubscribed: Thread[]; gh: GitHub };
 
-/** How long a Done / Unsubscribe can be undone (its toast shows that long). */
+/** How long after the last Done / Unsubscribe they can be undone (the toast shows that long). */
 const UNDO_MS = 10_000;
 const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 410);
 
@@ -53,8 +56,9 @@ class Inbox {
   status = $state('');
   notice = $state<Notice | null>(null);
   toasts = $state<Toast[]>([]);
-  /** Actions that can still be undone, oldest first; `u` takes back the newest. */
-  undos = $state.raw<Undo[]>([]);
+  /** What Undo (`u`) takes back right now: every Done / Unsubscribe of the last few seconds, or null. */
+  undoable = $state.raw<Undo | null>(null);
+  #undoTimer: ReturnType<typeof setTimeout> | undefined;
   /** Ticks every minute so relative times re-render. */
   now = $state(Date.now());
 
@@ -581,7 +585,16 @@ class Inbox {
       worked.map((n) => n.id),
       'done',
     );
-    if (worked.length) this.#offerUndo('done', worked, gh, `Marked ${worked.length} notification(s) done`);
+    if (worked.length) this.#offerUndo('done', worked, gh);
+  }
+
+  /**
+   * Done for everything listed: every thread that matches the filters, including collapsed repos
+   * and rows behind "show more". Only what this page has loaded; whatever GitHub has got since the
+   * last refresh is left alone.
+   */
+  markAllDone() {
+    return this.markDone(this.visibleIds);
   }
 
   markGroupDone(repo: string) {
@@ -605,34 +618,54 @@ class Inbox {
       'unsubscribed',
     );
     // Failures have their own (error) toast; only claim (and offer to undo) what worked.
-    if (done.length) this.#offerUndo('unsubscribe', done, gh, `Unsubscribed from ${done.length} thread(s)`);
+    if (done.length) this.#offerUndo('unsubscribe', done, gh);
   }
 
   // ------------------------------------------------------------ undo / restore
 
   /**
-   * Every Done / Unsubscribe gets its own toast with an Undo button, for UNDO_MS. Several in a row
-   * are each undoable while their toast shows; `u` takes back the newest.
+   * One Undo toast for all of it: a Done / Unsubscribe that follows another within UNDO_MS joins
+   * it, and the toast then stays UNDO_MS longer. Undo takes back everything it lists. (One toast
+   * per action piled up over the rows' buttons when triaging by mouse.)
    */
-  #offerUndo(kind: Undo['kind'], items: Thread[], gh: GitHub, msg: string) {
-    const id = ++this.#toastId;
-    this.undos = [...this.undos, { id, msg, kind, items, gh }];
-    setTimeout(() => {
-      this.undos = this.undos.filter((u) => u.id !== id);
+  #offerUndo(kind: 'done' | 'unsubscribe', items: Thread[], gh: GitHub) {
+    // Actions of another account can't be undone any more (see undo()), so they don't carry over.
+    const prev = this.undoable?.gh === gh ? this.undoable : null;
+    // A thread that came back meanwhile (restored from the history) and went again counts once.
+    const again = new Set(items.map((n) => n.id));
+    const earlier = (list: Thread[] = []) => list.filter((n) => !again.has(n.id));
+    const done = [...earlier(prev?.done), ...(kind === 'done' ? items : [])];
+    const unsubscribed = [...earlier(prev?.unsubscribed), ...(kind === 'unsubscribe' ? items : [])];
+    const parts: string[] = [];
+    if (done.length) parts.push(`Marked ${done.length} notification(s) done`);
+    if (unsubscribed.length) {
+      parts.push(`${parts.length ? 'unsubscribed' : 'Unsubscribed'} from ${unsubscribed.length} thread(s)`);
+    }
+    this.undoable = { msg: parts.join(', '), done, unsubscribed, gh };
+    clearTimeout(this.#undoTimer);
+    this.#undoTimer = setTimeout(() => {
+      this.undoable = null;
     }, UNDO_MS);
   }
 
-  /** Take back a Done / Unsubscribe (by toast id; the newest if none is given). */
-  async undo(id?: number) {
-    const u = id === undefined ? this.undos.at(-1) : this.undos.find((x) => x.id === id);
+  /** Put the Undo toast away: what it lists stays done. */
+  dismissUndo() {
+    this.undoable = null;
+    clearTimeout(this.#undoTimer);
+  }
+
+  /** Take back every Done / Unsubscribe the Undo toast lists. */
+  async undo() {
+    const u = this.undoable;
     if (!u) return;
-    this.undos = this.undos.filter((x) => x !== u);
+    this.undoable = null;
+    clearTimeout(this.#undoTimer);
     // The client is replaced only when the account changes (not when a sign-in's token is renewed).
     if (u.gh !== this.#gh) {
       this.toast("Can't undo: the GitHub account changed since", 'error');
       return;
     }
-    await this.#restore(u.gh, u.items, u.kind === 'unsubscribe');
+    await this.#restore(u.gh, [...u.done, ...u.unsubscribed], u.unsubscribed);
   }
 
   /** Remember threads as restored (both workflows): listed, read or not, until marked done. */
@@ -649,19 +682,20 @@ class Inbox {
   /**
    * Put threads that were marked done back into the inbox, at once, and remember them. GitHub has
    * no "undone": the thread stays read and done there and comes back in this inbox only. Then ask
-   * GitHub for each one: a thread it no longer has (404/410) is dropped again.
+   * GitHub for each one: a thread it no longer has (404/410) is dropped again. `resubscribe`: the
+   * ones among them that were unsubscribed from, to subscribe to again.
    */
-  async #restore(gh: GitHub, threads: Thread[], resubscribe: boolean) {
+  async #restore(gh: GitHub, threads: Thread[], resubscribe: Thread[]) {
     const ids = threads.map((n) => n.id);
     this.#keep(ids);
     // GitHub marked them read along with done.
     for (const n of threads) if (!(n.id in this.items)) this.items[n.id] = { ...n, unread: false };
     this.#pushBadge();
     let failedSub: Thread[] = [];
-    if (resubscribe) {
-      failedSub = await runPool(threads, (n) => gh.resubscribe(n.id));
+    if (resubscribe.length) {
+      failedSub = await runPool(resubscribe, (n) => gh.resubscribe(n.id));
       recorder.stamp(
-        ids.filter((id) => !failedSub.some((n) => n.id === id)),
+        resubscribe.filter((n) => !failedSub.includes(n)).map((n) => n.id),
         'resubscribed',
       );
     }

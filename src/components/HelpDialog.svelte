@@ -23,7 +23,7 @@
     [['e'], 'Done (selection or focused)'],
     [['E'], 'Done for whole repo'],
     [['m'], 'Unsubscribe + done'],
-    [['u'], 'Undo the last Done / Unsubscribe (while its toast shows)'],
+    [['u'], 'Undo the Done / Unsubscribe actions its toast lists'],
     [['z', 'Z'], 'Collapse repo / expand all'],
     [['/'], 'Filter (search in the history)'],
     [['h'], 'History / back to the inbox'],

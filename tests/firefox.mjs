@@ -555,11 +555,16 @@ if (fixtures && doneId) {
       (await until(`browser.storage.local.get('restored:${doneId}').then((r) => !('restored:${doneId}' in r))`, 5000)),
   );
 
+  // The Undo toast collects what follows within its 10 s: put it away, so the Undo below takes
+  // back the Unsubscribe only.
+  await evaluate(`(document.querySelector('[data-undo] button[title="Dismiss"]')?.click(), true)`);
+  step('the Undo toast can be dismissed', await until(`!document.querySelector('[data-undo]')`, 3000));
+
   // Undo after Unsubscribe subscribes again: PUT ignored:false, never the DELETE that mutes.
   unsubId = await evaluate(`document.querySelector('[data-row][data-focused]')?.dataset.row ?? ''`);
   await key('m');
   await until(`!document.querySelector('[data-row="${unsubId}"]')`, 5000);
-  await evaluate(`([...document.querySelectorAll('[data-undo] button')].at(-1).click(), true)`);
+  await evaluate(`(document.querySelector('[data-undo] button[title^="Undo"]').click(), true)`);
   step(
     'Undo after Unsubscribe resubscribes and puts the row back',
     (await until(

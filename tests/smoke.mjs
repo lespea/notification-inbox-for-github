@@ -390,6 +390,13 @@ const refresh = async () => {
 const toastTexts = () => $$('[aria-live] > div').map((t) => t.textContent.trim());
 const hasToast = (re) => toastTexts().some((t) => re.test(t));
 
+const undoBtn = () => $('[data-undo] button[title^="Undo"]');
+/** Put a pending Undo toast away, so the next Undo covers only what follows. */
+const dismissUndo = async () => {
+  const b = $('[data-undo] button[title="Dismiss"]');
+  if (b) await click(b);
+};
+
 let goneId = null; // a thread GitHub no longer has (set below)
 
 // Undo after Done: the rows come back at once, are remembered as restored, and stay after a refresh.
@@ -431,6 +438,13 @@ if (fake) {
     'done again: gone, and forgotten',
     doneIds.every((id) => !$(`[data-row="${id}"]`) && !(`restored:${id}` in store)) && rows().length === before,
   );
+  step(
+    'one Done after another: a single Undo toast that counts them all',
+    $$('[data-undo]').length === 1 && hasToast(new RegExp(`^Marked ${doneIds.length} notification\\(s\\) done`)),
+    toastTexts().join(' | '),
+  );
+  await dismissUndo();
+  step('the Undo toast can be dismissed (the threads stay done)', !$('[data-undo]') && rows().length === before);
 
   // Another tab restores a thread (all this tab sees is storage.onChanged), then marks it done.
   const [other] = doneIds;
@@ -450,7 +464,7 @@ if (fake) {
     fake.threads.findIndex((t) => t.id === goneId),
     1,
   );
-  await click($$('[data-undo] button').at(-1));
+  await click(undoBtn());
   step(
     'undo of a thread GitHub no longer has: dropped again, and the toast says so',
     (await until(() => hasToast(/GitHub no longer has this notification/))) &&
@@ -543,12 +557,13 @@ if (fake) {
   console.warn = warn;
 
   // Undo after Unsubscribe: subscribed again (PUT ignored:false, not the DELETE that mutes) and back.
+  await dismissUndo(); // not the unsubscribes above as well
   await press('Escape');
   const id = $('[data-focused]').dataset.row;
   await press('m');
   await wait(50);
   step('(unsubscribed: row gone, Undo offered)', !$(`[data-row="${id}"]`) && !!$('[data-undo]'));
-  await click($$('[data-undo] button').at(-1));
+  await click(undoBtn());
   step(
     'Undo after Unsubscribe resubscribes and puts the row back',
     (await until(() => mutations.includes(`PUT /notifications/threads/${id}/subscription {"ignored":false}`))) &&

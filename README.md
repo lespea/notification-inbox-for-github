@@ -14,9 +14,10 @@ A replacement for `github.com/notifications` built on the GitHub API:
 - Done / mark read / unsubscribe update the UI **instantly**. The API call happens in the
   background, and if it fails the row comes back with an error toast.
 - **Undo** for Done and Unsubscribe: the call is sent right away, then a toast offers Undo for 10 s
-  (or press `u`). Undo puts the rows back and keeps them listed (read) until you mark them done
-  again, and resubscribes after an unsubscribe. GitHub has no "undone" state, so they come back in
-  this inbox only, not on github.com.
+  (or press `u`). Actions that follow within that time join the same toast, and Undo takes all of
+  them back. Undo puts the rows back and keeps them listed (read) until you mark them done again,
+  and resubscribes after an unsubscribe. GitHub has no "undone" state, so they come back in this
+  inbox only, not on github.com.
 - **History** (on by default): every notification the inbox lists is kept in a local, searchable
   history (`h`, or **History** in the header): search by title, repo, `#number` or author, pick
   repos, filter by status (in the inbox, done, unsubscribed) and date, and **Restore to inbox** or
