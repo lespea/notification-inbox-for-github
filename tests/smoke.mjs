@@ -472,6 +472,19 @@ const refresh = async () => {
   await wait(20);
 };
 
+// The list is asked for conditionally: a refresh with nothing new costs no rate limit (a 304), and
+// shows what was there.
+if (fake) {
+  await refresh();
+  const before = { rows: rows().length, ...fake.requests };
+  await refresh();
+  step(
+    'a refresh with nothing changed: GitHub answers 304 and the list stays',
+    fake.requests[304] > before[304] && fake.requests[200] === before[200] && rows().length === before.rows,
+    `200: ${before[200]} -> ${fake.requests[200]}, 304: ${before[304]} -> ${fake.requests[304]}`,
+  );
+}
+
 const toastTexts = () => $$('[aria-live] > div').map((t) => t.textContent.trim());
 const hasToast = (re) => toastTexts().some((t) => re.test(t));
 

@@ -1,10 +1,16 @@
 import { type Browser, browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { GitHub } from '../lib/api';
+import { GitHub, type UnreadCount } from '../lib/api';
 import { getCredential, onCredentialsChanged, savePat, tokenSource } from '../lib/session';
 import { getSettings, inboxUrl, openSettingsTab } from '../lib/settings';
 
 const ALARM = 'poll';
+/**
+ * storage.session key: the last poll's answer (a count and the ETag of the list it was counted
+ * from), which makes the next poll a conditional request. In storage because this page is suspended
+ * between polls, and in the session's because it means nothing after a restart.
+ */
+const LAST_POLL = 'lastPoll';
 
 type Message =
   | { type: 'open-inbox'; newTab?: boolean; replace?: boolean }
@@ -37,14 +43,20 @@ async function ensureAlarm(reset = false) {
  * access token is renewed when due). A sign-in is renewed here once it would expire before the
  * next poll or so, which keeps it alive in a browser that stays open with no inbox tab; the inbox
  * and settings pages renew it themselves as well, since this page may not be running.
+ *
+ * `fresh`: the credentials changed, so the last poll's answer may be another account's.
  */
-async function poll() {
+async function poll({ fresh = false } = {}) {
+  if (fresh) await browser.storage.session.remove(LAST_POLL);
   if (!(await getCredential())) return setBadge('');
   try {
     const { pollMinutes } = await getSettings();
     const source = tokenSource({ earlyMs: (Math.max(1, pollMinutes) + 2) * 60_000 });
+    const last = (await browser.storage.session.get(LAST_POLL))[LAST_POLL] as UnreadCount | undefined;
     // No waiting out rate limits here: this is a suspendable event page, and the next alarm retries.
-    setBadge(await new GitHub(source, { retries: 0 }).unreadCount());
+    const now = await new GitHub(source, { retries: 0 }).unreadCount(last);
+    await browser.storage.session.set({ [LAST_POLL]: now });
+    setBadge(now.count);
   } catch (e) {
     console.warn('poll failed', e);
     // Rejected token, or a sign-in GitHub no longer renews: the user has to act (settings).
@@ -105,7 +117,7 @@ export default defineBackground(() => {
     if (changes.pollMinutes) ensureAlarm(true);
   });
   // Signed in or out, a token saved or removed, or the sign-in was renewed or has lapsed.
-  onCredentialsChanged(() => poll());
+  onCredentialsChanged(() => poll({ fresh: true }));
 
   browser.action.onClicked.addListener(() => openInbox());
 

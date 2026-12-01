@@ -13,8 +13,12 @@
 //
 // Like GitHub it is stateful: done (DELETE) takes a thread off the list (it stays readable by id,
 // read, which is what restoring a done thread relies on; remove it from `threads` to make it gone),
-// mark-read flips `unread`, and every mutating call is recorded in `mutations`. Thread GETs carry an ETag and answer 304 to a matching
-// If-None-Match; pass the request headers as handle()'s fourth argument.
+// mark-read flips `unread`, and every mutating call is recorded in `mutations`. Thread and list
+// GETs carry an ETag and answer 304 to a matching If-None-Match; pass the request headers as
+// handle()'s fourth argument. A list's ETag is GitHub's in every way that matters (checked against
+// the real API): it stands for the body alone, not the Link header, so two pages with the same
+// threads share one whatever follows them; a 304 has no Link header; and If-Modified-Since is
+// ignored. `requests` counts the list requests by how they were answered (200 or 304).
 //
 // It also fakes the two github.com login URLs of the OAuth device flow (see `auth` below): device
 // codes, expiring access tokens and single-use refresh tokens. Nothing happens by time: a test
@@ -325,7 +329,16 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
   const empty = (status) => ({ status, headers: {}, body: null });
   const byNewest = (a, b) => b.updated_at.localeCompare(a.updated_at);
 
-  function list(u) {
+  /** Stands for the body and nothing else, as GitHub's ETags do. */
+  const bodyTag = (text) => {
+    let h = 5381;
+    for (let i = 0; i < text.length; i++) h = (Math.imul(h, 33) ^ text.charCodeAt(i)) >>> 0;
+    return `"${h.toString(16)}-${text.length}"`;
+  };
+  /** List requests so far, by status. */
+  const requests = { 200: 0, 304: 0 };
+
+  function list(u, headers) {
     const all = u.searchParams.get('all') === 'true';
     const perPage = Math.min(50, Number(u.searchParams.get('per_page') ?? 50));
     const page = Number(u.searchParams.get('page') ?? 1);
@@ -339,7 +352,17 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     const links = [];
     if (page < last) links.push(link(page + 1, 'next'), link(last, 'last'));
     if (page > 1) links.push(link(1, 'first'), link(page - 1, 'prev'));
-    return json(items.slice((page - 1) * perPage, page * perPage), 200, links.length ? { Link: links.join(', ') } : {});
+    const res = json(items.slice((page - 1) * perPage, page * perPage), 200, { 'X-Poll-Interval': '60' });
+    // GitHub sends the weak form with a 200 and the strong one with a 304, and compares weakly.
+    const tag = bodyTag(res.body);
+    if ((header(headers, 'if-none-match') ?? '').replace(/^W\//, '') === tag) {
+      requests[304]++;
+      return { status: 304, headers: { ETag: tag, 'X-Poll-Interval': '60' }, body: null };
+    }
+    requests[200]++;
+    res.headers.ETag = `W/${tag}`;
+    if (links.length) res.headers.Link = links.join(', ');
+    return res;
   }
 
   function graphql(body) {
@@ -548,7 +571,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
       const scopes = issued ? issued.scopes.join(', ') : 'notifications, repo';
       return json({ login: 'octocat', id: 583231 }, 200, { 'X-OAuth-Scopes': scopes });
     }
-    if (method === 'GET' && path === '/notifications') return list(u);
+    if (method === 'GET' && path === '/notifications') return list(u, headers);
     if (method === 'POST' && path === '/graphql') return graphql(body);
 
     let m = path.match(/^\/notifications\/threads\/(\d+)$/);
@@ -602,7 +625,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     return json({ message: `fake GitHub: no route for ${method} ${path}` }, 404);
   }
 
-  return { handle, mutations, threads, auth };
+  return { handle, mutations, threads, auth, requests };
 }
 
 /** What the inbox should show for the fake's threads (not injected; used by the tests in Node). */

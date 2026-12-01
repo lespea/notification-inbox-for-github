@@ -452,6 +452,195 @@ test('getThread() against the fake GitHub: 304 until the thread changes', async 
   assert.equal(fake.handle('GET', `${API}/notifications/threads/${id}`, null, bidi).status, 304);
 });
 
+// ---------------------------------------------------------------- conditional list and count requests
+
+const LIST = `${API}/notifications?all=false&per_page=50`;
+const COUNT = `${API}/notifications?per_page=50`;
+const nextLink = (url) => ({ Link: `<${url}>; rel="next"` });
+const fiftyThreads = () => Array.from({ length: 50 }, (_, i) => ({ id: String(100 + i) }));
+const ids = (items) => items.map((n) => n.id);
+
+test('listNotifications() revalidates every page, and a 304 stands for the page as it was', async () => {
+  replies.push(
+    json([{ id: '1' }], 200, { ETag: 'W/"p1"', ...nextLink(`${LIST}&page=2`) }),
+    json([{ id: '2' }], 200, { ETag: 'W/"p2"' }),
+    // As GitHub answers: the strong form of the ETag, and no Link header.
+    json(null, 304, { ETag: '"p1"' }),
+    json(null, 304, { ETag: '"p2"' }),
+    json(null, 304),
+    json(null, 304),
+  );
+  const gh = new GitHub(TOKEN);
+  const first = await gh.listNotifications();
+  const second = await gh.listNotifications();
+  assert.deepEqual(second, first);
+  assert.notEqual(second.items[0], first.items[0], 'callers mutate threads: each call gives fresh ones');
+  assert.deepEqual(ids((await gh.listNotifications()).items), ['1', '2']);
+  assert.deepEqual(
+    calls.map((c) => c.url.slice(LIST.length)),
+    ['', '&page=2', '', '&page=2', '', '&page=2'],
+    'an unchanged first page says nothing about the second: it is asked for too',
+  );
+  assert.deepEqual(sentEtags(), [undefined, undefined, 'W/"p1"', 'W/"p2"', 'W/"p1"', 'W/"p2"']);
+  for (const c of calls) assert.equal(c.headers['If-Modified-Since'], undefined, 'GitHub ignores it here');
+});
+
+test('listNotifications() takes a changed page, follows its new Link, and forgets pages that are gone', async () => {
+  replies.push(
+    json([{ id: '1' }], 200, { ETag: 'W/"p1"', ...nextLink(`${LIST}&page=2`) }),
+    json([{ id: '2' }], 200, { ETag: 'W/"p2"' }),
+    json([{ id: '1' }, { id: '2' }], 200, { ETag: 'W/"p1b"' }), // one page now
+    json(null, 304),
+    json([{ id: '3' }], 200, { ETag: 'W/"p1c"', ...nextLink(`${LIST}&page=2`) }), // two again
+    json([{ id: '1' }], 200, { ETag: 'W/"p2"' }),
+  );
+  const gh = new GitHub(TOKEN);
+  await gh.listNotifications();
+  assert.deepEqual(ids((await gh.listNotifications()).items), ['1', '2']);
+  assert.deepEqual(ids((await gh.listNotifications()).items), ['1', '2']);
+  assert.deepEqual(ids((await gh.listNotifications()).items), ['3', '1']);
+  assert.deepEqual(
+    sentEtags(),
+    [undefined, undefined, 'W/"p1"', 'W/"p1b"', 'W/"p1b"', undefined],
+    'the second page was forgotten when the list shrank to one',
+  );
+});
+
+test('listNotifications() asks for a full last page afresh: a 304 could not say that a page follows it now', async () => {
+  replies.push(
+    json(fiftyThreads(), 200, { ETag: 'W/"full"' }),
+    json(fiftyThreads(), 200, { ETag: 'W/"full"', ...nextLink(`${LIST}&page=2`) }),
+    json([{ id: '9' }], 200, { ETag: 'W/"p2"' }),
+    json(null, 304), // no longer the last page, so it is revalidated like any other
+    json(null, 304),
+  );
+  const gh = new GitHub(TOKEN);
+  assert.equal((await gh.listNotifications()).items.length, 50);
+  assert.equal((await gh.listNotifications()).items.length, 51);
+  assert.equal((await gh.listNotifications()).items.length, 51);
+  assert.deepEqual(sentEtags(), [undefined, undefined, undefined, 'W/"full"', 'W/"p2"']);
+});
+
+test('the list cache is per list and per client, and a page limit still truncates', async () => {
+  replies.push(
+    json([{ id: '1' }], 200, { ETag: 'W/"unread"', ...nextLink(`${LIST}&page=2`) }),
+    json([{ id: '1' }, { id: '2' }], 200, { ETag: 'W/"all"' }),
+    json(null, 304),
+    json([{ id: '1' }], 200, { ETag: 'W/"unread"' }),
+  );
+  const gh = new GitHub(TOKEN);
+  assert.deepEqual(await gh.listNotifications({ maxPages: 1 }), { items: [{ id: '1' }], truncated: true });
+  await gh.listNotifications({ all: true });
+  assert.deepEqual(await gh.listNotifications({ maxPages: 1 }), { items: [{ id: '1' }], truncated: true });
+  await new GitHub(TOKEN).listNotifications({ maxPages: 1 });
+  assert.deepEqual(sentEtags(), [undefined, undefined, 'W/"unread"', undefined]);
+  assert.equal(calls[1].url, `${API}/notifications?all=true&per_page=50`);
+});
+
+test('unreadCount() counts the first page, and is a conditional request once it has an answer', async () => {
+  replies.push(
+    json([{ id: '1' }, { id: '2' }], 200, { ETag: 'W/"two"' }),
+    json(null, 304, { ETag: '"two"' }),
+    json([], 200, { ETag: '"none"' }),
+    json(null, 304),
+  );
+  const gh = new GitHub(TOKEN);
+  const first = await gh.unreadCount();
+  assert.deepEqual(first, { count: 2, etag: 'W/"two"' });
+  assert.deepEqual(await gh.unreadCount(first), first);
+  const third = await gh.unreadCount(first);
+  assert.deepEqual(third, { count: 0, etag: '"none"' });
+  // The answer is all it needs: the background page is a new client on every poll.
+  assert.deepEqual(await new GitHub(TOKEN).unreadCount(third), third);
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    [COUNT, COUNT, COUNT, COUNT],
+  );
+  assert.deepEqual(sentEtags(), [undefined, 'W/"two"', 'W/"two"', '"none"']);
+});
+
+test('unreadCount() with 50 or more: the total from the Link header, which no ETag covers', async () => {
+  const total = (n) =>
+    json([{ id: '1' }], 200, { ETag: 'W/"newest"', Link: `<${API}/notifications?per_page=1&page=${n}>; rel="last"` });
+  replies.push(
+    json(fiftyThreads(), 200, { ETag: 'W/"full"', ...nextLink(`${COUNT}&page=2`) }),
+    total(73),
+    total(72), // the same body (and ETag) as before: only the Link header says it is one less
+    total(12),
+    json(fiftyThreads().slice(0, 12), 200, { ETag: 'W/"twelve"' }),
+    json(fiftyThreads(), 200, { ETag: 'W/"full"' }), // exactly 50, nothing after it
+    total(50),
+  );
+  const gh = new GitHub(TOKEN);
+  const big = await gh.unreadCount({ count: 3, etag: 'W/"three"' });
+  assert.deepEqual(big, { count: 73, etag: null });
+  assert.deepEqual(await gh.unreadCount(big), { count: 72, etag: null });
+  const small = await gh.unreadCount(big);
+  assert.deepEqual(small, { count: 12, etag: null });
+  const cached = await gh.unreadCount(small);
+  assert.deepEqual(cached, { count: 12, etag: 'W/"twelve"' });
+  assert.deepEqual(await gh.unreadCount(cached), { count: 50, etag: null });
+  const ONE = `${API}/notifications?per_page=1`;
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    [COUNT, ONE, ONE, ONE, COUNT, COUNT, ONE],
+    'the first page is not asked for while it is known to be full',
+  );
+  assert.deepEqual(sentEtags(), ['W/"three"', undefined, undefined, undefined, undefined, 'W/"twelve"', undefined]);
+});
+
+test('pollAgainAt: when a list or count request was sent, plus its X-Poll-Interval', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  replies.push(
+    json([], 200, { 'X-Poll-Interval': '60' }),
+    json([{ id: '1' }], 200, { 'X-Poll-Interval': '120', ETag: 'W/"one"' }),
+    json(null, 304, { 'X-Poll-Interval': '300' }),
+    json([]),
+  );
+  const gh = new GitHub(TOKEN);
+  assert.equal(gh.pollAgainAt, 0);
+  await gh.unreadCount();
+  assert.equal(gh.pollAgainAt, NOW + 60_000);
+  await gh.listNotifications();
+  assert.equal(gh.pollAgainAt, NOW + 120_000);
+  await gh.listNotifications();
+  assert.equal(gh.pollAgainAt, NOW + 300_000, 'a 304 carries it too');
+  await gh.unreadCount();
+  assert.equal(gh.pollAgainAt, 0, 'no header, no wish');
+});
+
+test('lists and the count against the fake GitHub: 304 until something changes, wherever it is', async () => {
+  const fake = createFakeGitHub();
+  const statuses = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    const r = fake.handle(opts.method ?? 'GET', String(url), opts.body ?? null, opts.headers);
+    statuses.push(r.status);
+    return new Response(r.body, { status: r.status, headers: r.headers });
+  };
+  const gh = new GitHub(TOKEN);
+  const unread = fake.threads.filter((t) => t.unread).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const first = await gh.unreadCount();
+  assert.equal(first.count, unread.length);
+  assert.deepEqual(await gh.unreadCount(first), first);
+  // Reading the oldest leaves the newest thread as it was, which is all a per_page=1 request shows.
+  await gh.markRead(unread.at(-1).id);
+  const second = await gh.unreadCount(first);
+  assert.equal(second.count, unread.length - 1);
+  assert.deepEqual(statuses, [200, 304, 205, 200]);
+
+  statuses.length = 0;
+  const before = await gh.listNotifications({ all: true });
+  assert.deepEqual(await gh.listNotifications({ all: true }), before);
+  await gh.markRead(unread[0].id);
+  const after = await gh.listNotifications({ all: true });
+  assert.equal(after.items.find((n) => n.id === unread[0].id).unread, false);
+  assert.deepEqual(statuses, [200, 304, 205, 200]);
+  assert.deepEqual(fake.requests, { 200: 4, 304: 2 });
+  // If-Modified-Since is ignored, as on GitHub.
+  const lm = [{ name: 'If-Modified-Since', value: { type: 'string', value: new Date().toUTCString() } }];
+  assert.equal(fake.handle('GET', `${API}/notifications?per_page=50`, null, lm).status, 200);
+});
+
 // ---------------------------------------------------------------- sign-in: the two login URLs (oauth.ts)
 
 const DEVICE_URL = 'https://github.com/login/device/code';

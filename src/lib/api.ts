@@ -73,6 +73,28 @@ export interface GitHubOptions {
   onWait?: (seconds: number) => void;
 }
 
+/** The page size of the notification lists: the most the API gives. */
+const PER_PAGE = 50;
+
+/** A page of a notifications list as it was last answered, for asking again conditionally. */
+interface CachedPage {
+  etag: string;
+  json: string;
+  /** The page after it (the Link header's "next"), or null if it was the last one. */
+  next: string | null;
+  /** It held PER_PAGE threads. */
+  full: boolean;
+}
+
+/**
+ * unreadCount()'s answer, which the next call can be given to ask conditionally. `etag` is that of
+ * the list the count was read from; null if the count can't be had from one conditional request.
+ */
+export interface UnreadCount {
+  count: number;
+  etag: string | null;
+}
+
 /** The longest rate-limit wait (seconds) that is sat out; a longer one fails the request instead. */
 const MAX_WAIT = 90;
 /** GitHub's advice when a rate-limited response doesn't say when to come back: wait a minute. */
@@ -115,6 +137,13 @@ export class GitHub {
   #pausedUntil = 0;
   /** getThread()'s cache, by thread id. Per client, so another account starts with an empty one. */
   readonly #threads = new Map<string, { etag: string; json: string }>();
+  /** listNotifications()'s cache: for the unread list (false) and the list of all (true), each page by URL. */
+  readonly #lists = new Map<boolean, Map<string, CachedPage>>();
+  /**
+   * The earliest time (epoch ms) GitHub wants the notifications polled again: when the last list or
+   * count request was sent, plus the X-Poll-Interval it was answered with. 0 before the first one.
+   */
+  pollAgainAt = 0;
 
   constructor(token: string | TokenSource, options: GitHubOptions = {}) {
     this.#source = typeof token === 'string' ? { get: async () => token, rejected: async () => false } : token;
@@ -223,29 +252,92 @@ export class GitHub {
     return { login, scopes, expiration };
   }
 
-  /** All notifications, following pagination (the API caps per_page at 50). */
+  /** Note the X-Poll-Interval (seconds; GitHub raises it under load) of a poll sent at `sentAt`. */
+  #polled(res: Response, sentAt: number) {
+    const seconds = Number(res.headers.get('X-Poll-Interval'));
+    this.pollAgainAt = Number.isFinite(seconds) && seconds > 0 ? sentAt + seconds * 1000 : 0;
+  }
+
+  /**
+   * All notifications, following pagination (the API caps per_page at 50).
+   *
+   * Every page is a conditional request, like getThread(): the client remembers each page's ETag
+   * and body, and GitHub answers 304 (not counted against the rate limit) while the page is the
+   * same. GitHub does not honour If-Modified-Since here, whatever its documentation says; ETags it
+   * does. An ETag covers the body only, so each page has to be asked for: an unchanged first page
+   * says nothing about the second. Threads are fresh objects on every call.
+   */
   async listNotifications({ all = false, maxPages = 40 } = {}): Promise<{ items: Thread[]; truncated: boolean }> {
-    let url: string | null = `/notifications?all=${all}&per_page=50`;
+    let url: string | null = `/notifications?all=${all}&per_page=${PER_PAGE}`;
+    const pages = this.#lists.get(all) ?? new Map<string, CachedPage>();
+    this.#lists.set(all, pages);
+    const asked = new Set<string>();
     const items: Thread[] = [];
-    let pages = 0;
     while (url) {
-      if (pages >= maxPages) return { items, truncated: true };
-      const res = await this.req('GET', url);
-      items.push(...((await res.json()) as Thread[]));
-      pages++;
-      // From response data: req() refuses it unless it is an api.github.com URL.
-      url = linkRel(res.headers.get('Link'), 'next');
+      if (asked.size >= maxPages) return { items, truncated: true };
+      const cached = pages.get(url);
+      // A full last page is asked for afresh: a 304 has no Link header, so it couldn't say that
+      // another page follows it now.
+      const etag = cached && (cached.next || !cached.full) ? cached.etag : null;
+      const sentAt = Date.now();
+      const res = await this.req('GET', url, undefined, etag ? { 'If-None-Match': etag } : undefined);
+      if (!asked.size) this.#polled(res, sentAt);
+      asked.add(url);
+      let next: string | null;
+      if (res.status === 304 && cached) {
+        items.push(...(JSON.parse(cached.json) as Thread[]));
+        next = cached.next;
+      } else {
+        const json = await res.text();
+        const page = JSON.parse(json) as Thread[];
+        items.push(...page);
+        // From response data: req() refuses it unless it is an api.github.com URL.
+        next = linkRel(res.headers.get('Link'), 'next');
+        const tag = res.headers.get('ETag');
+        if (tag) pages.set(url, { etag: tag, json, next, full: page.length >= PER_PAGE });
+        else pages.delete(url);
+      }
+      url = next;
     }
+    // The list got shorter: its last pages are gone.
+    for (const key of pages.keys()) if (!asked.has(key)) pages.delete(key);
     return { items, truncated: false };
   }
 
-  /** Cheap unread count: with per_page=1 the "last" page number is the total. */
-  async unreadCount(): Promise<number> {
+  /**
+   * The number of unread notifications, for the price of one conditional request while there are
+   * fewer than 50: the first page of the unread list, counted. Give it the previous answer and
+   * GitHub answers 304 (not counted against the rate limit) until the list changes.
+   *
+   * With per_page=1 the "last" page number is the total, which is one small request, but it can't
+   * be a conditional one: an ETag covers the body, not the Link header, so the 304 would hide
+   * every change but one to the newest thread. That request is only made for 50 threads or more.
+   */
+  async unreadCount(prev?: UnreadCount | null): Promise<UnreadCount> {
+    // Last time the first page was full: it is not asked for again until the count is below 50.
+    if (!(prev && prev.etag === null && prev.count >= PER_PAGE)) {
+      const sentAt = Date.now();
+      const res = await this.req(
+        'GET',
+        `/notifications?per_page=${PER_PAGE}`,
+        undefined,
+        prev?.etag ? { 'If-None-Match': prev.etag } : undefined,
+      );
+      this.#polled(res, sentAt);
+      if (res.status === 304 && prev) return prev;
+      const page = (await res.json()) as unknown[];
+      // A full page with nothing after it is counted below as well: were its ETag kept, a 304
+      // couldn't say that a second page has appeared.
+      if (page.length < PER_PAGE && !linkRel(res.headers.get('Link'), 'next')) {
+        return { count: page.length, etag: res.headers.get('ETag') };
+      }
+    }
+    const sentAt = Date.now();
     const res = await this.req('GET', '/notifications?per_page=1');
+    this.#polled(res, sentAt);
     const last = linkRel(res.headers.get('Link'), 'last');
     const page = last ? new URL(last).searchParams.get('page') : null;
-    if (page) return Number(page);
-    return ((await res.json()) as unknown[]).length;
+    return { count: page ? Number(page) : ((await res.json()) as unknown[]).length, etag: null };
   }
 
   /**
