@@ -89,7 +89,7 @@ local to your checkout: it is git-ignored and never committed, so create your ow
 
 | Secret                             | Used by                                                                                                                                                              |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TEST_PAT`                         | `just dev`: seeded as the token into an empty dev profile. `just smoke` / `just e2e`: the test token (`$GITHUB_TOKEN` overrides it, `gh auth token` is the fallback) |
+| `TEST_PAT`                         | `just dev`: seeded as the token into an empty dev profile. `just smoke` / `just e2e`: the test token (`$GITHUB_TOKEN` overrides it; with neither, they stop)         |
 | `API_JWT_ISSUER`, `API_JWT_SECRET` | `just publish` / `just sign-unlisted`: decrypted only for the signing step (`fnox exec --only`) and handed to web-ext via its environment, never on the command line |
 
 The token only goes into **dev** builds (`.output/firefox-mv3-dev`). Release builds compile it to
@@ -118,6 +118,8 @@ Two test drivers, each runnable against your real notifications or against a fak
 
 **Live** runs only read from GitHub: every mutating call is intercepted and never sent. `e2e` blocks
 them both in the page and at the network layer, and checks the guard works before pressing anything.
+Their token is `$GITHUB_TOKEN`, else the fnox `TEST_PAT`; with neither they stop. They never borrow
+the `gh` CLI's token, which carries far more scopes than a test browser should hold.
 
 **Fixture** runs use `tests/fake-github.mjs`: a stateful fake API with 12 notifications in 3 repos
 (issues, PRs and discussions in every state, a release, read and unread, a repo above the per-repo

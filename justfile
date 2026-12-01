@@ -101,16 +101,19 @@ publish-check-git:
 sign-unlisted: zip
     {{ fnox }} exec --only 'API_JWT_*' -- mise exec -- scripts/sign.sh unlisted
 
-# Token for the tests: $GITHUB_TOKEN, else fnox TEST_PAT, else the gh CLI's token
+# Token for the live tests: $GITHUB_TOKEN, else fnox TEST_PAT, else an error. Never the gh CLI's
+# token: the tests put theirs into a browser, and gh's has far more scopes than they need.
 [private]
 test-token:
-    @echo "${GITHUB_TOKEN:-$({{ fnox }} get TEST_PAT 2>/dev/null || gh auth token)}"
+    @token="${GITHUB_TOKEN:-$({{ fnox }} get TEST_PAT 2>/dev/null || true)}"; \
+        [[ -n $token ]] || { echo "no test token: set GITHUB_TOKEN, or make 'fnox get TEST_PAT' work (README: Secrets)" >&2; exit 1; }; \
+        echo "$token"
 
 # Headless smoke test of the built inbox against your real notifications (mutations are intercepted,
-# never sent). Token: $GITHUB_TOKEN, else fnox TEST_PAT, else the gh CLI's.
+# never sent). Token: $GITHUB_TOKEN, else fnox TEST_PAT; with neither, it stops before the test runs.
 [doc('Fast headless-DOM test against your notifications (read-only)')]
 smoke *args: build
-    GITHUB_TOKEN="$(just test-token)" {{ pnpm }} exec node tests/smoke.mjs {{ args }}
+    token="$(just test-token)" && GITHUB_TOKEN="$token" {{ pnpm }} exec node tests/smoke.mjs {{ args }}
 
 # Bump the toolchain in mise.lock (only this project's tools; a bare `mise up` would also
 # upgrade globally configured tools) and npm deps within their package.json ranges.
@@ -123,7 +126,7 @@ update:
 # notifications; mutations are blocked. Screenshots land in .output/screenshots/. Pass --dark too.
 [doc('Real headless Firefox test + screenshots (read-only; --dark, --read, --dev-build)')]
 e2e *args: build
-    GITHUB_TOKEN="$(just test-token)" FIREFOX="${FIREFOX:-firefox-developer-edition}" \
+    token="$(just test-token)" && GITHUB_TOKEN="$token" FIREFOX="${FIREFOX:-firefox-developer-edition}" \
         {{ pnpm }} exec node tests/firefox.mjs {{ args }}
 
 # ---------------------------------------------------------------- CI (no token, no real GitHub)
