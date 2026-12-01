@@ -520,6 +520,12 @@ if (legacyOpened) {
 }
 const recorded = JSON.parse(await evaluate(`JSON.stringify(window.__mutations)`));
 
+// Fixtures: nothing below needs the token, and the settings page embedded in about:addons (last
+// step) makes its GET /user from a browser the BiDi intercept doesn't cover, so with a token set
+// that one request would go to the real api.github.com. Drop the token while still on an
+// extension page.
+if (fixtures) await evaluate(`browser.storage.local.remove('token').then(() => true)`);
+
 // ---------------------------------------------------------------- github.com redirect
 
 await navigate('https://github.com/');

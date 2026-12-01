@@ -56,7 +56,8 @@ src/
   components/       RepoGroup, Row, BulkBar, Chips, TypeIcon, HelpDialog
   lib/              api.ts (REST/GraphQL client), enrich.ts, inbox.svelte.ts (state + actions), …
 public/icon.svg
-scripts/lint-addon.sh   Mozilla add-on lint with a one-entry allowlist (see the script)
+scripts/lint-addon.sh   Mozilla add-on lint with a two-entry allowlist (see the script)
+tests/unit.mjs          unit tests for the API client and URL helpers (no build, no network)
 tests/smoke.mjs         fast headless-DOM test of the built inbox against live data
 tests/firefox.mjs       real Firefox (WebDriver BiDi) end-to-end test + screenshots
 ```
@@ -84,6 +85,7 @@ just lint      # build + svelte-check + biome + Mozilla add-on linter (strict)
 just fmt       # format everything: biome (code, CSS, HTML, JSON, YAML, Markdown), shfmt, taplo, just
 just smoke     # fast headless-DOM test against your real notifications
 just e2e       # real headless Firefox Developer Edition test + screenshots (--dark, --read, --dev-build)
+just unit      # unit tests for the API client and URL helpers
 just ci        # everything CI runs: lint, zips, reproducible rebuild, tests against a fake GitHub
 just xpi       # unsigned .xpi in dist/ for a permanent Developer Edition install
 just zip       # extension + AMO source zip, then a check that neither contains secrets
@@ -148,7 +150,8 @@ answers at the network layer (WebDriver BiDi), so the pages and the background s
 - **lint + release**: `just zip` (lint, zips, secret check) and `just reproducible` (rebuild from
   the AMO source zip in a clean directory and require byte-identical output); the zips are uploaded
   as an artifact.
-- **smoke**: `just smoke-fixtures` (all workflows and scenarios).
+- **unit + smoke**: `just unit` (API client and URL helpers) and `just smoke-fixtures` (all
+  workflows and scenarios).
 - **e2e**: `just e2e-fixtures` on Firefox release and Developer Edition, light and dark, with
   screenshots uploaded as artifacts.
 
