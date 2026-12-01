@@ -5,7 +5,10 @@ runs:
   steps:
     - id: store
       shell: bash
-      run: echo "path=$(mise exec -- pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      run: |
+        path="$(mise exec -- pnpm store path --silent)"
+        [[ -n $path ]] || { echo "::error::pnpm store path is empty"; exit 1; }
+        echo "path=$path" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@v6
       with:
         path: ${{ steps.store.outputs.path }}

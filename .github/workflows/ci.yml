@@ -13,6 +13,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # fnox only decrypts local secrets (dev token, AMO keys); CI has none. Disabling it also stops
+  # `mise exec` from auto-installing it.
+  MISE_DISABLE_TOOLS: fnox
+
 # Everything runs through the justfile with the toolchain pinned in mise.lock, the same as locally
 # (`just ci` runs all of it). Tests use the fake GitHub in tests/fake-github.mjs: no token, and no
 # requests to api.github.com.
@@ -24,8 +29,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
-        with:
-          install_args: node pnpm github:casey/just jq
       - uses: ./.github/actions/pnpm-install
       # build + svelte-check + biome + Mozilla's add-on linter, then the extension and AMO source zips
       # with the secret check
@@ -44,8 +47,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
-        with:
-          install_args: node pnpm github:casey/just jq
       - uses: ./.github/actions/pnpm-install
       - run: just smoke-fixtures
 
@@ -60,8 +61,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
-        with:
-          install_args: node pnpm github:casey/just jq
       - uses: ./.github/actions/pnpm-install
       - id: firefox
         uses: browser-actions/setup-firefox@v1
