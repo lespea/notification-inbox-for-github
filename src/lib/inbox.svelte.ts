@@ -4,7 +4,8 @@ import { SvelteSet } from 'svelte/reactivity';
 import { browser } from 'wxt/browser';
 import { GitHub, runPool } from './api';
 import { Enricher, infoKey } from './enrich';
-import { DEFAULTS, getSettings, type Settings } from './settings';
+import { fetchInbox } from './fetch-inbox';
+import { DEFAULTS, getOpened, getSettings, type OpenedMap, type Settings, setOpened } from './settings';
 import type { RepoGroup, SubjectInfo, Thread } from './types';
 import { latestCommentUrl, subjectHtmlUrl, subjectNumber } from './urls';
 
@@ -37,6 +38,8 @@ class Inbox {
   #enricher: Enricher | null = null;
   /** Thread id -> updated_at when we marked it read; masks API lag on refresh. */
   #localRead = new Map<string, string>();
+  /** Done workflow: threads opened from here and not marked done yet (persisted). */
+  #opened: OpenedMap = {};
   #lastSelectId: string | null = null;
   #toastId = 0;
 
@@ -46,6 +49,9 @@ class Inbox {
   filtersActive = $derived(this.reasons.size > 0 || this.types.size > 0 || this.text !== '');
   all = $derived(Object.values(this.items));
   unreadCount = $derived(this.all.filter((n) => n.unread).length);
+  doneMode = $derived(this.settings.workflow === 'done');
+  /** Header/title count: everything not done (done workflow) or unread (read workflow). */
+  count = $derived(this.doneMode ? this.all.length : this.unreadCount);
   groups = $derived.by(() => this.#buildGroups());
   /** Visible row ids in display order (keyboard navigation). */
   nav = $derived(this.groups.flatMap((g) => this.shown(g).map((n) => n.id)));
@@ -109,6 +115,7 @@ class Inbox {
   // ------------------------------------------------------------ loading
 
   async init() {
+    this.#opened = await getOpened();
     this.applySettings(await getSettings(), true);
     setInterval(() => {
       this.now = Date.now();
@@ -131,7 +138,7 @@ class Inbox {
         ? null
         : { text: 'No GitHub token configured. ', settingsLink: 'Open settings', after: ' to add one.' };
       this.load(true);
-    } else if (s.showRead !== prev.showRead) {
+    } else if (s.showRead !== prev.showRead || s.workflow !== prev.workflow) {
       this.load(true);
     }
     if (first || s.pollMinutes !== prev.pollMinutes) {
@@ -149,8 +156,8 @@ class Inbox {
     this.loading = true;
     this.status = 'Loading…';
     try {
-      const showRead = this.settings.showRead;
-      const { items, truncated } = await this.#gh.listNotifications({ all: showRead, maxPages: showRead ? 10 : 40 });
+      const { items, truncated, gone } = await fetchInbox(this.#gh, this.settings, this.#opened);
+      if (gone.length) this.#forgetOpened(gone);
       const next: Record<string, Thread> = {};
       for (const n of items) {
         const lr = this.#localRead.get(n.id);
@@ -198,8 +205,19 @@ class Inbox {
     }
   }
 
+  #forgetOpened(ids: string[]) {
+    let changed = false;
+    for (const id of ids) {
+      if (id in this.#opened) {
+        delete this.#opened[id];
+        changed = true;
+      }
+    }
+    if (changed) setOpened(this.#opened);
+  }
+
   #pushBadge() {
-    if (this.settings.showRead && this.truncated) return; // count would be wrong
+    if (!this.doneMode && this.settings.showRead && this.truncated) return; // count would be wrong
     browser.runtime.sendMessage({ type: 'badge', count: this.unreadCount }).catch(() => {});
   }
 
@@ -342,6 +360,8 @@ class Inbox {
     }
     this.#pushBadge();
     const failed = await runPool(items, fn);
+    const failedIds = new Set(failed.map((n) => n.id));
+    this.#forgetOpened(items.filter((n) => !failedIds.has(n.id)).map((n) => n.id));
     if (failed.length) {
       for (const n of failed) this.items[n.id] = n;
       this.#pushBadge();
@@ -384,7 +404,13 @@ class Inbox {
   /** Called after the browser opened a row's link (middle/modifier click) or we did. */
   opened(id: string) {
     this.setFocus(id, false);
-    if (this.settings.markReadOnOpen) this.markRead([id]);
+    if (this.doneMode) {
+      // GitHub marks it read when the page loads; keep it listed until it's marked done.
+      this.#opened[id] = Date.now();
+      setOpened(this.#opened);
+      const n = this.items[id];
+      if (n) n.unread = false;
+    } else if (this.settings.markReadOnOpen) this.markRead([id]);
   }
 
   // ------------------------------------------------------------ selection / layout

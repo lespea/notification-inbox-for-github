@@ -81,6 +81,10 @@ export class GitHub {
     return ((await res.json()) as unknown[]).length;
   }
 
+  getThread(threadId: string): Promise<Thread> {
+    return this.getJson<Thread>(`${API}/notifications/threads/${threadId}`);
+  }
+
   markRead(threadId: string) {
     return this.req('PATCH', `/notifications/threads/${threadId}`);
   }

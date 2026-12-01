@@ -29,7 +29,9 @@
       {nSel ? `${nSel} selected` : 'Select all'}
     </label>
     {#if nSel}
-      <button type="button" class="btn" onclick={readSelected}><Read class="size-4" /><span class="max-md:hidden">Mark read</span></button>
+      {#if !inbox.doneMode}
+        <button type="button" class="btn" onclick={readSelected}><Read class="size-4" /><span class="max-md:hidden">Mark read</span></button>
+      {/if}
       <button type="button" class="btn" onclick={() => inbox.markDone([...inbox.selected])}>
         <Check class="size-4" /><span class="max-md:hidden">Done</span>
       </button>
@@ -37,7 +39,7 @@
         <BellSlash class="size-4" /><span class="max-md:hidden">Unsubscribe</span>
       </button>
       <button type="button" class="btn btn-ghost" onclick={() => inbox.selected.clear()}>Clear selection</button>
-    {:else}
+    {:else if !inbox.doneMode}
       <button type="button" class="btn" disabled={!unreadVisible} onclick={() => inbox.markAllRead()}>
         <Read class="size-4" /><span>Mark all {unreadVisible} read</span>
       </button>

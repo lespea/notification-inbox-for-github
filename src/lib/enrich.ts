@@ -6,12 +6,14 @@ import { type SubjectRef, subjectRef } from './urls';
 
 const CHUNK = 40;
 
-const FRAGMENTS = `
+// GraphQL rejects the whole query if a fragment is defined but unused, so only the used ones are sent.
+const FRAGMENT_IP = `
 fragment IP on IssueOrPullRequest {
   __typename
   ... on Issue { state stateReason url author { login } }
   ... on PullRequest { state isDraft url author { login } }
-}
+}`;
+const FRAGMENT_D = `
 fragment D on Discussion { __typename url closed isAnswered author { login } }`;
 
 type Node =
@@ -66,7 +68,12 @@ export class Enricher {
     for (const n of [...gql, ...rel]) this.cache[infoKey(n)] = {};
     const chunks: Thread[][] = [];
     for (let i = 0; i < gql.length; i += CHUNK) chunks.push(gql.slice(i, i + CHUNK));
-    await Promise.all([runPool(chunks, (c) => this.runChunk(c), 3), runPool(rel, (n) => this.runRelease(n), 4)]);
+    const [failedChunks, failedRel] = await Promise.all([
+      runPool(chunks, (c) => this.runChunk(c), 3),
+      runPool(rel, (n) => this.runRelease(n), 4),
+    ]);
+    // Drop the pending markers so the next refresh retries them.
+    for (const n of [...failedChunks.flat(), ...failedRel]) delete this.cache[infoKey(n)];
   }
 
   private async runChunk(chunk: Thread[]): Promise<void> {
@@ -92,8 +99,11 @@ export class Enricher {
       q += '}';
       ri++;
     }
-    q += `}${FRAGMENTS}`;
+    q += '}';
+    if (q.includes('...IP')) q += FRAGMENT_IP;
+    if (q.includes('...D}')) q += FRAGMENT_D;
     const res = await this.gh.graphql<Record<string, Record<string, Node | null> | null>>(q);
+    if (!res.data && res.errors?.length) throw new Error(`GraphQL: ${res.errors[0].message}`);
     for (const { n, r, a } of slots) this.cache[infoKey(n)] = toInfo(res.data?.[r]?.[a]);
   }
 

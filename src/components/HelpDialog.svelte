@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { inbox } from '../lib/inbox.svelte';
+
   let dialog: HTMLDialogElement;
 
   export function open() {
@@ -9,7 +11,7 @@
     return dialog.open;
   }
 
-  const KEYS: [string[], string][] = [
+  const ALL_KEYS: [string[], string][] = [
     [['j', 'k'], 'Next / previous notification'],
     [['J', 'K'], 'Next / previous repo'],
     [['Enter'], 'Open (new tab)'],
@@ -26,6 +28,8 @@
     [['.'], 'Refresh'],
     [['Esc'], 'Clear selection / leave filter'],
   ];
+  const READ_ONLY = new Set(['r', 'R']);
+  const KEYS = $derived(inbox.doneMode ? ALL_KEYS.filter(([k]) => !READ_ONLY.has(k[0])) : ALL_KEYS);
 </script>
 
 <dialog

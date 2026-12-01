@@ -10,7 +10,10 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
 const OUT = resolve(import.meta.dirname, '../.output/firefox-mv3');
 const token = process.env.GITHUB_TOKEN;
 if (!token) throw new Error('GITHUB_TOKEN is required');
+// --read: mark-read workflow (add --show-read to include read items). Default: done workflow.
 const showRead = process.argv.includes('--show-read');
+const workflow = showRead || process.argv.includes('--read') ? 'read' : 'done';
+const store = { token, workflow, showRead, repoCap: 3 };
 
 const realFetch = globalThis.fetch;
 GlobalRegistrator.register({ url: 'moz-extension://smoke/inbox.html' });
@@ -39,7 +42,15 @@ globalThis.browser = {
     openOptionsPage() {},
   },
   storage: {
-    local: { get: async (d) => ({ ...d, token, showRead, repoCap: 3 }), set: async () => {} },
+    local: {
+      get: async (keys) => {
+        if (typeof keys === 'string') return keys in store ? { [keys]: store[keys] } : {};
+        return { ...keys, ...store };
+      },
+      set: async (o) => {
+        Object.assign(store, structuredClone(o));
+      },
+    },
     onChanged: listeners(),
   },
   tabs: {
@@ -88,7 +99,14 @@ step('reason/type chips rendered', $$('.chip').length > 0, `${$$('.chip').length
 await press('j');
 step('j focuses a row', !!$('[data-focused]'));
 
-const firstUnread = $('[data-row][data-unread]');
+if (workflow === 'done') {
+  step('done mode: no mark-read controls', !$('button[title^="Mark read"], button[title*="repo read"]'));
+  const unreadBefore = $$('[data-row][data-unread]').length;
+  await press('r');
+  step('done mode: r does nothing', $$('[data-row][data-unread]').length === unreadBefore && !mutations.length);
+}
+
+const firstUnread = workflow === 'read' && $('[data-row][data-unread]');
 if (firstUnread) {
   const id = firstUnread.dataset.row;
   await click(firstUnread.querySelector('button[title^="Mark read"]'));
@@ -119,7 +137,18 @@ filter.value = '';
 filter.dispatchEvent(new Event('input', { bubbles: true }));
 await wait(20);
 
-await press('j');
+const openedId = $('[data-focused]')?.dataset.row;
+await press('o');
+step(
+  'o opens focused row in background tab',
+  mutations.some((m) => m.startsWith('TAB ') && m.endsWith('active=false')),
+);
+if (workflow === 'done' && openedId) {
+  step('done mode: opened row stays listed', !!$(`[data-row="${openedId}"]`));
+  step('done mode: opened row remembered', openedId in (store.opened ?? {}));
+  step('done mode: opening sends no API call', !mutations.some((m) => /^(PATCH|PUT) /.test(m)));
+}
+for (let i = rows().length; i > 0; i--) await press('k');
 await press('x');
 await press('j');
 await press('x');
@@ -138,12 +167,6 @@ if (groupRead) {
   );
 }
 
-await press('k');
-await press('o');
-step(
-  'o opens focused row in background tab',
-  mutations.some((m) => m.startsWith('TAB ') && m.endsWith('active=false')),
-);
 if (!showRead) step('badge updates pushed', badges.length > 0, `last=${badges.at(-1)}`);
 
 console.log('\nintercepted (not sent):');

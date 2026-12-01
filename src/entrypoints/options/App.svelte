@@ -118,14 +118,27 @@
 
   <section class="mb-4 space-y-2 rounded-lg border border-line p-4">
     <h2 class="mb-2 text-base font-semibold">Behaviour</h2>
+    <fieldset class="mb-3 space-y-1">
+      <legend class="mb-1">How do you clear notifications?</legend>
+      <label class="block">
+        <input type="radio" name="workflow" value="done" bind:group={s.workflow} onchange={() => save({ workflow: s.workflow })} />
+        <strong>Done</strong> (archive). No "mark read" anywhere; anything you open stays listed until you mark it done.
+      </label>
+      <label class="block">
+        <input type="radio" name="workflow" value="read" bind:group={s.workflow} onchange={() => save({ workflow: s.workflow })} />
+        <strong>Mark read</strong>. The inbox shows unread notifications; Done is still available.
+      </label>
+    </fieldset>
     <label class="block">
       <input type="checkbox" bind:checked={s.takeover} onchange={() => save({ takeover: s.takeover })} />
       Replace <code>github.com/notifications</code> with this inbox (bell icon, <kbd>g</kbd> <kbd>n</kbd>, direct links)
     </label>
-    <label class="block">
-      <input type="checkbox" bind:checked={s.markReadOnOpen} onchange={() => save({ markReadOnOpen: s.markReadOnOpen })} />
-      Mark a notification read when I open it
-    </label>
+    {#if s.workflow === 'read'}
+      <label class="block">
+        <input type="checkbox" bind:checked={s.markReadOnOpen} onchange={() => save({ markReadOnOpen: s.markReadOnOpen })} />
+        Mark a notification read when I open it
+      </label>
+    {/if}
     <label class="block">
       <input
         type="checkbox"

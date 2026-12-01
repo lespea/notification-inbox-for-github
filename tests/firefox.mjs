@@ -25,6 +25,7 @@ const token = process.env.GITHUB_TOKEN;
 if (!token) throw new Error('GITHUB_TOKEN is required');
 const dark = process.argv.includes('--dark');
 const keep = process.argv.includes('--keep');
+const workflow = process.argv.includes('--read') ? 'read' : 'done';
 
 const manifest = JSON.parse(readFileSync(join(OUT, 'manifest.json'), 'utf8'));
 const EXT_ID = manifest.browser_specific_settings.gecko.id;
@@ -202,7 +203,9 @@ step(
   'host permissions granted',
   await evaluate(`browser.permissions.contains({ origins: ['https://api.github.com/*', 'https://github.com/*'] })`),
 );
-await evaluate(`browser.storage.local.set({ token: ${JSON.stringify(token)}, repoCap: 5 })`);
+await evaluate(
+  `browser.storage.local.set({ token: ${JSON.stringify(token)}, repoCap: 5, workflow: ${JSON.stringify(workflow)}, opened: {} })`,
+);
 await wait(300);
 await goExt('options.html');
 await until(`document.body.textContent.includes('Authenticated as')`, 15_000);
@@ -256,8 +259,14 @@ step('? opens shortcut help', await evaluate(`!!document.querySelector('dialog[o
 console.log(`  screenshot: ${await screenshot('help')}`);
 await key('Escape');
 
+if (workflow === 'done') {
+  step(
+    'done mode: no mark-read controls',
+    await evaluate(`!document.querySelector('button[title^="Mark read"], button[title*="repo read"]')`),
+  );
+}
 const unreadId = await evaluate(`document.querySelector('[data-row][data-unread]')?.dataset.row ?? ''`);
-if (unreadId && unreadId === focusedId) {
+if (workflow === 'read' && unreadId && unreadId === focusedId) {
   await key('r');
   step(
     'r marks focused row read (optimistic)',
@@ -269,6 +278,15 @@ step('x selects', await evaluate(`document.querySelectorAll('[data-row][data-sel
 console.log(`  screenshot: ${await screenshot('selected')}`);
 await key('Escape');
 step('Esc clears selection', await evaluate(`document.querySelectorAll('[data-row][data-selected]').length === 0`));
+if (focusedId) {
+  await key('e');
+  step(
+    'e marks focused row done (row removed, DELETE intercepted)',
+    await evaluate(
+      `!document.querySelector('[data-row="${focusedId}"]') && window.__mutations.includes('DELETE /notifications/threads/${focusedId}')`,
+    ),
+  );
+}
 const recorded = JSON.parse(await evaluate(`JSON.stringify(window.__mutations)`));
 
 // ---------------------------------------------------------------- github.com redirect

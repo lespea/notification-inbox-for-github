@@ -73,9 +73,11 @@
     {relTime(n.updated_at, inbox.now)}
   </time>
   <div class="flex gap-0.5 opacity-0 group-hover/row:opacity-100 max-md:opacity-100 {focused ? 'opacity-100' : ''}">
-    <button type="button" class="icon-btn" title="Mark read (r)" disabled={!n.unread} onclick={() => inbox.markRead([n.id])}>
-      <Read class="size-4" />
-    </button>
+    {#if !inbox.doneMode}
+      <button type="button" class="icon-btn" title="Mark read (r)" disabled={!n.unread} onclick={() => inbox.markRead([n.id])}>
+        <Read class="size-4" />
+      </button>
+    {/if}
     <button type="button" class="icon-btn" title="Done (e)" onclick={() => inbox.markDone([n.id])}>
       <Check class="size-4" />
     </button>

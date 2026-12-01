@@ -31,6 +31,7 @@
     x: () => inbox.focusId && inbox.toggleSelect(inbox.focusId),
     '*': () => inbox.selectAllToggle(),
     r: () => {
+      if (inbox.doneMode) return;
       if (inbox.selected.size) {
         inbox.markRead(inbox.targets()).then(() => inbox.selected.clear());
       } else {
@@ -38,7 +39,7 @@
         inbox.moveFocus(1);
       }
     },
-    R: focusedGroup((r) => inbox.markGroupRead(r)),
+    R: focusedGroup((r) => !inbox.doneMode && inbox.markGroupRead(r)),
     e: () => inbox.markDone(inbox.targets()),
     E: focusedGroup((r) => inbox.markGroupDone(r)),
     m: () => inbox.unsubscribe(inbox.targets()),
@@ -69,7 +70,7 @@
   }
 
   $effect(() => {
-    document.title = inbox.unreadCount ? `(${inbox.unreadCount}) Notifications` : 'Notifications';
+    document.title = inbox.count ? `(${inbox.count}) Notifications` : 'Notifications';
   });
 
   onMount(() => {
@@ -110,7 +111,7 @@
   <div class="flex items-center gap-2">
     <img src="/icon.svg" alt="" width="22" height="22" />
     <h1 class="text-base font-semibold">Notifications</h1>
-    {#if inbox.all.length}<span class="pill">{inbox.unreadCount}</span>{/if}
+    {#if inbox.all.length}<span class="pill">{inbox.count}</span>{/if}
   </div>
   <input
     bind:this={filterEl}
@@ -120,10 +121,12 @@
     placeholder="Filter title / repo / #number   ( / )"
     autocomplete="off"
   />
-  <label class="flex cursor-pointer items-center gap-1 text-muted select-none">
-    <input type="checkbox" checked={inbox.settings.showRead} onchange={(e) => setShowRead(e.currentTarget.checked)} />
-    Show read
-  </label>
+  {#if !inbox.doneMode}
+    <label class="flex cursor-pointer items-center gap-1 text-muted select-none">
+      <input type="checkbox" checked={inbox.settings.showRead} onchange={(e) => setShowRead(e.currentTarget.checked)} />
+      Show read
+    </label>
+  {/if}
   <button type="button" class="icon-btn border-line bg-canvas" title="Refresh (.)" onclick={() => inbox.load(true)}>
     <Sync class="size-4 {inbox.loading ? 'animate-spin' : ''}" />
   </button>

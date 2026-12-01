@@ -4,11 +4,16 @@ A replacement for `github.com/notifications` built on the GitHub API:
 
 - **Every** unread notification, grouped by repo (groups ordered by latest activity). Up to N per
   repo (default 25) with a "show N more" link, and no global 25-item cap.
-- Mark read / done / unsubscribe update the UI **instantly**. The API call happens in the
+- Two workflows (Settings): **Done** (default; GitHub's archive flow, with no "mark read"
+  anywhere) or **Mark read**. In Done mode the inbox is unread notifications plus anything you
+  opened from it and haven't marked done yet. GitHub marks a thread read when you open it, and
+  the API can't tell read-but-not-done apart from done, so the extension remembers what you
+  opened. Threads you open on github.com directly, or mark read elsewhere, drop out of the list.
+- Done / mark read / unsubscribe update the UI **instantly**. The API call happens in the
   background, and if it fails the row comes back with an error toast.
-- Per-repo "Mark repo read" / "Done" and a global "Mark all read". With no filters active these
-  are single API calls, bounded by the newest timestamp shown, so anything that arrives later
-  stays unread.
+- Per-repo "Done" (and, in Mark-read mode, "Mark repo read" and a global "Mark all read". With
+  no filters active those are single API calls, bounded by the newest timestamp shown, so
+  anything that arrives later stays unread).
 - Open/merged/closed/draft state and author (batched GraphQL). Unread items link straight to
   the latest comment.
 - Filter chips (reason, type) and a text filter (title, repo, `#123`).

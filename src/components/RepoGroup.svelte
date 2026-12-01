@@ -46,19 +46,25 @@
     />
     {#if avatar}<img class="size-5 rounded" src="{avatar}&s=40" alt="" loading="lazy" />{/if}
     <a class="font-semibold text-fg" href={g.repository.html_url} target="_blank" rel="noopener">{g.repo}</a>
-    <span class="pill" title="unread / total">
-      {g.unread}{#if g.unread !== g.items.length}<span class="font-normal text-muted"> / {g.items.length}</span>{/if}
-    </span>
+    {#if inbox.doneMode}
+      <span class="pill" title="notifications">{g.items.length}</span>
+    {:else}
+      <span class="pill" title="unread / total">
+        {g.unread}{#if g.unread !== g.items.length}<span class="font-normal text-muted"> / {g.items.length}</span>{/if}
+      </span>
+    {/if}
     <span class="flex-1"></span>
-    <button
-      type="button"
-      class="btn btn-sm"
-      title="Mark everything in this repo read (R)"
-      disabled={!g.unread}
-      onclick={() => inbox.markGroupRead(g.repo)}
-    >
-      <Read class="size-4" /><span class="max-md:hidden">Mark repo read</span>
-    </button>
+    {#if !inbox.doneMode}
+      <button
+        type="button"
+        class="btn btn-sm"
+        title="Mark everything in this repo read (R)"
+        disabled={!g.unread}
+        onclick={() => inbox.markGroupRead(g.repo)}
+      >
+        <Read class="size-4" /><span class="max-md:hidden">Mark repo read</span>
+      </button>
+    {/if}
     <button type="button" class="btn btn-sm" title="Mark everything in this repo done (E)" onclick={() => inbox.markGroupDone(g.repo)}>
       <Check class="size-4" /><span class="max-md:hidden">Done</span>
     </button>
