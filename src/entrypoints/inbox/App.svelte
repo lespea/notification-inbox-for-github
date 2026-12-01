@@ -63,6 +63,8 @@
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey || help.isOpen()) return;
+    // Enter on a focused link or button activates that control, as it does everywhere else.
+    if (e.key === 'Enter' && t instanceof Element && t.closest('a, button')) return;
     const fn = KEYS[e.key];
     if (fn) {
       e.preventDefault();

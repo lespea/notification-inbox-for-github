@@ -265,6 +265,31 @@ step(
   await click(row.querySelector('input[type=checkbox]'));
   await click(row.querySelector('input[type=checkbox]'));
   step('row checkbox does not open it', tabs() === before);
+
+  // Enter opens the focused row, unless a button or link has the keyboard focus: then it is theirs.
+  await press('Enter');
+  step('Enter opens the focused row', tabs() === before + 1 && mutations.at(-1).endsWith('active=true'));
+  const keyOn = async (el, key) => {
+    const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    el.dispatchEvent(e);
+    await wait(20);
+    return e;
+  };
+  const button = $('button[title="Keyboard shortcuts"]');
+  before = tabs();
+  const onButton = await keyOn(button, 'Enter');
+  const onLink = await keyOn(row.querySelector('a'), 'Enter');
+  step(
+    'Enter on a button or link is left to that control',
+    !onButton.defaultPrevented && !onLink.defaultPrevented && tabs() === before,
+  );
+  const focused = $('[data-focused]');
+  const onButtonJ = await keyOn(button, 'j');
+  step(
+    'other shortcuts still work while a button has focus',
+    onButtonJ.defaultPrevented && (rows().length < 2 || $('[data-focused]') !== focused),
+  );
+  await keyOn(button, 'k');
 }
 if (workflow === 'done' && openedId) {
   step('done mode: opened row stays listed', !!$(`[data-row="${openedId}"]`));

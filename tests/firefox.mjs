@@ -422,6 +422,21 @@ await key('?');
 step('? opens shortcut help', await evaluate(`!!document.querySelector('dialog[open]')`));
 console.log(`  screenshot: ${await screenshot('help')}`);
 await key('Escape');
+// A button with the keyboard focus keeps Enter for itself (it must not open the focused
+// notification instead); the single-key shortcuts go on working.
+await evaluate(`(document.querySelector('button[title="Keyboard shortcuts"]').focus(), true)`);
+await key('Enter');
+step('Enter on a focused button activates it', await evaluate(`!!document.querySelector('dialog[open]')`));
+await key('Escape');
+await key('j');
+step(
+  'other shortcuts still work while a button has focus',
+  await evaluate(
+    `document.activeElement?.tagName === 'BUTTON' && document.querySelector('[data-row][data-focused]') === document.querySelectorAll('[data-row]')[1]`,
+  ),
+);
+await key('k');
+await evaluate(`(document.activeElement.blur(), true)`);
 
 if (workflow === 'done') {
   step(
