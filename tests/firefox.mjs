@@ -439,6 +439,32 @@ for (let i = 0; i < 50 && !url.startsWith(BASE); i++) {
 }
 step('clicking a /notifications link on github.com opens the inbox', url === `${BASE}/inbox.html`, url);
 
+// Page script can dispatch clicks with modifier keys set. Only a real (trusted) modifier-click
+// opens the inbox in a new tab; a synthetic one redirects the current tab like any other click.
+await navigate('https://github.com/');
+const tabsBefore = (await allContexts()).length;
+await evaluate(`(() => {
+  const a = document.createElement('a');
+  a.href = '/notifications';
+  a.textContent = 'n';
+  document.body.prepend(a);
+  for (const mod of ['ctrlKey', 'metaKey', 'shiftKey'])
+    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, [mod]: true }));
+  return true;
+})()`);
+url = '';
+for (let i = 0; i < 50 && !url.startsWith(BASE); i++) {
+  await wait(200);
+  url = await urlOf();
+}
+await wait(500); // time for a (wrong) new tab to show up
+const tabsAfter = (await allContexts()).length;
+step(
+  'a synthetic modifier-click redirects this tab and opens no new one',
+  url === `${BASE}/inbox.html` && tabsAfter === tabsBefore,
+  `${url}, ${tabsBefore} -> ${tabsAfter} tab(s)`,
+);
+
 // When the tab is on /notifications itself (direct load, Turbo, history) the inbox replaces that
 // history entry, so Back returns to the page before it instead of landing on the redirect again.
 // Signed out, github.com/notifications is a server redirect to the login page, so get there the

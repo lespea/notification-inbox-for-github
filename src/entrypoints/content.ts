@@ -17,6 +17,15 @@ export default defineContentScript({
     const isNative = () => sessionStorage.getItem(NATIVE_KEY) === '1';
     const isInbox = (url: URL) =>
       url.origin === location.origin && url.pathname.replace(/\/+$/, '') === '/notifications';
+    /** null for anything that isn't a URL string: hrefs and event details come from the page. */
+    const parseUrl = (href: unknown): URL | null => {
+      if (typeof href !== 'string') return null;
+      try {
+        return new URL(href, location.href);
+      } catch {
+        return null;
+      }
+    };
     // replace: the inbox takes over the tab's current history entry (see checkHere).
     const go = (opts: { newTab?: boolean; replace?: boolean } = {}) =>
       browser.runtime.sendMessage({ type: 'open-inbox', ...opts });
@@ -41,16 +50,13 @@ export default defineContentScript({
         if (isNative() || e.button !== 0) return;
         const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
         if (!a) return;
-        let url: URL;
-        try {
-          url = new URL(a.href, location.href);
-        } catch {
-          return;
-        }
-        if (!isInbox(url)) return;
+        const url = parseUrl(a.href);
+        if (!url || !isInbox(url)) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        go({ newTab: e.ctrlKey || e.metaKey || e.shiftKey });
+        // A new tab only for a real user click. Page script can dispatch clicks with any modifier
+        // keys set, and must not be able to open tabs that way: those redirect this tab instead.
+        go({ newTab: e.isTrusted && (e.ctrlKey || e.metaKey || e.shiftKey) });
       },
       true,
     );
@@ -58,10 +64,16 @@ export default defineContentScript({
     // Turbo-driven navigations (keyboard shortcut `g n`, history).
     document.addEventListener('turbo:before-visit', (e) => {
       if (isNative()) return;
-      // The event comes from page script; in Firefox its detail may need unwrapping.
-      const ev = e as CustomEvent<{ url?: string }> & { wrappedJSObject?: { detail?: { url?: string } } };
-      const href = ev.detail?.url ?? ev.wrappedJSObject?.detail?.url;
-      if (href && isInbox(new URL(href, location.href))) {
+      // The event comes from page script; in Firefox its detail may need unwrapping. The detail is
+      // whatever the page put there: reading it may throw, and it may not hold a URL at all.
+      const ev = e as CustomEvent<{ url?: unknown }> & { wrappedJSObject?: { detail?: { url?: unknown } } };
+      let url: URL | null;
+      try {
+        url = parseUrl(ev.detail?.url ?? ev.wrappedJSObject?.detail?.url);
+      } catch {
+        return;
+      }
+      if (url && isInbox(url)) {
         e.preventDefault();
         go();
       }
