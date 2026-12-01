@@ -39,28 +39,75 @@ A replacement for `github.com/notifications` built on the GitHub API:
 
 ## Privacy
 
-The token is kept in the browser's local extension storage and sent only to api.github.com. The
-history is stored on this computer only, in the browser profile (IndexedDB in the extension's own
-storage, which the github.com content script can't read), unencrypted. It holds notification titles,
-including those from private repositories, and is never sent anywhere. Turn it off, change how long
-it is kept, or clear it in the settings; turning it off deletes it.
+- **Credentials.** The sign-in's tokens (or a pasted personal access token) are kept in this browser
+  profile's local extension storage. The access token (or pasted token) is sent only to
+  `api.github.com`; the API client refuses any other origin.
+- **Sign-in.** Signing in and renewing talk to exactly two URLs, `github.com/login/device/code` and
+  `github.com/login/oauth/access_token`, which receive the app's client ID, the scopes asked for,
+  the code of a sign-in in progress and the refresh token, and never the access token.
+- **History.** The history is stored on this computer only, in the browser profile (IndexedDB in the
+  extension's own storage, which the github.com content script can't read), unencrypted. It holds
+  notification titles, including those from private repositories, filed under your GitHub login
+  (never a token), and is never sent anywhere. Turn it off, change how long it is kept, or clear it
+  in the settings; turning it off deletes it.
+- The only other requests are repository owners' avatars from `avatars.githubusercontent.com`,
+  without any token. The extension pages' Content-Security-Policy lets them connect to nothing else.
+  There are no servers of ours and no analytics.
 
 ## Setup
 
-1. Create a **classic** token with only the `notifications` scope:
-   <https://github.com/settings/tokens/new?scopes=notifications&description=Notification%20Inbox>.
-   Fine-grained tokens can't use the notifications API.
-
-   Optional: with `notifications` alone, notifications from private repositories are listed without
-   their open/merged/closed icon and author. Showing those needs the `repo` scope as well
-   ([token with `notifications` + `repo`](https://github.com/settings/tokens/new?scopes=notifications,repo&description=Notification%20Inbox)).
-   Be aware that classic `repo` grants full read **and write** access to every private repository
-   you can reach, and the token is stored unencrypted in the browser profile. The extension only
-   uses it to read issue and pull request state, so leave it out unless you want those icons.
-2. Paste it in the extension's settings page. It opens automatically on first install; later, use
+1. Open the extension's settings page. It opens automatically on first install; later, use
    **Settings** in the inbox or the add-on's **Preferences** tab in `about:addons`.
-3. Open the inbox with the toolbar button, or any `github.com/notifications` link. When a token is
-   already set at install time, the inbox opens instead of the settings page.
+2. Click **Sign in with GitHub**, copy the code it shows, open `github.com/login/device`, paste the
+   code and authorize the extension. The settings page notices by itself and shows who you are
+   signed in as. Only ever enter a code you asked for yourself on that page.
+
+   By default the sign-in asks only for the `notifications` scope. Optional: with `notifications`
+   alone, notifications from private repositories are listed without their open/merged/closed icon
+   and author; ticking the `repo` option before signing in shows those too. Be aware that `repo`
+   grants full read **and write** access to every private repository you can reach, and the token is
+   stored unencrypted in the browser profile. The extension only uses it to read issue and pull
+   request state, so leave it out unless you want those icons. To change your mind later, use
+   **Change access…** (you stay signed in until the new sign-in completes).
+3. Open the inbox with the toolbar button, or any `github.com/notifications` link. When a credential
+   is already there at install time, the inbox opens instead of the settings page.
+
+**Personal access token instead.** Under **Advanced: use a personal access token instead** the
+settings page still takes a **classic** token, as before: for organizations that won't approve the
+extension's OAuth app, tokens you want SSO-authorized per organization, or if you prefer it. Create
+one with only the `notifications` scope
+(<https://github.com/settings/tokens/new?scopes=notifications&description=Notification%20Inbox>, or
+[with `notifications` + `repo`](https://github.com/settings/tokens/new?scopes=notifications,repo&description=Notification%20Inbox)).
+Fine-grained tokens can't use the notifications API. The settings page keeps one credential at a
+time: saving a token signs you out, signing in removes the token. (Should both ever be stored, the
+sign-in is used.)
+
+### How sign-in works
+
+- It is GitHub's OAuth **device flow** for the extension's OAuth app: the settings page asks GitHub
+  for a code, you enter it on github.com, and the page polls GitHub until you have authorized it.
+  There is no client secret anywhere; the app's client ID is public by design and lives in one
+  place, `src/lib/oauth.ts`.
+- GitHub hands out an **access token that expires after 8 hours** and a **refresh token** that
+  renews it. The extension renews a few minutes before expiry, or when GitHub answers 401, from
+  whichever page needs it first (an inbox tab, the settings page or the background badge poll).
+  Refresh tokens are single-use, so a renewal runs under a lock shared by all of the extension's
+  pages (Web Locks), re-reads storage inside it and stores the new pair before letting go.
+- A refresh token lapses after **six months without use**. As long as Firefox runs now and then with
+  this profile, the badge poll keeps renewing it; a profile left unused longer has to sign in again.
+  So does one where you revoked the app on GitHub: the inbox then says "Sign in again" and the
+  toolbar badge shows `!`. A renewal that fails for lack of network keeps the old pair and is tried
+  again later.
+- **Sign out** deletes the tokens from this browser. The extension can't revoke them on GitHub (that
+  needs a client secret), so the settings page links to the app's page under GitHub → Settings →
+  Applications, where you can revoke it (for every browser profile at once).
+- **Organizations** with OAuth app access restrictions must approve the app before it sees their
+  private repositories; until then their notifications are most likely missing from the inbox.
+  Request approval from the app's page on GitHub (linked from the settings page), or use a personal
+  access token.
+- GitHub recommends the device flow only for devices without a browser, because a code can be
+  phished: someone who gets you to enter _their_ code gets the access. Enter only codes that this
+  settings page showed you.
 
 ## Stack
 
@@ -70,14 +117,16 @@ it is kept, or clear it in the settings; turning it off deletes it.
 ```
 src/
   entrypoints/      background.ts, content.ts (github.com redirect), inbox/, options/
-  components/       RepoGroup, Row, BulkBar, Chips, TypeIcon, HelpDialog, HistoryView, HistoryRow,
-                    RepoPicker (combobox), HistorySettings
-  lib/              api.ts (REST/GraphQL client), enrich.ts, inbox.svelte.ts (state + actions),
-                    history.ts (IndexedDB store), recorder.ts, history-view.svelte.ts, …
+  components/       RepoGroup, Row, BulkBar, Chips, TypeIcon, HelpDialog, SignIn, HistoryView,
+                    HistoryRow, RepoPicker (combobox), HistorySettings
+  lib/              api.ts (REST/GraphQL client), oauth.ts (sign-in: the two login URLs), auth.ts +
+                    session.ts (which credential, token renewal), enrich.ts, inbox.svelte.ts
+                    (state + actions), history.ts (IndexedDB store), recorder.ts,
+                    history-view.svelte.ts, …
 public/icon.svg
 scripts/lint-addon.sh   Mozilla add-on lint with a two-entry allowlist (see the script)
-tests/unit.mjs          unit tests for the API client and URL helpers (no build, no network)
-tests/history.unit.mjs  unit tests for the history store (on fake-indexeddb)
+tests/unit.mjs          unit tests: API client, sign-in and token renewal, URL helpers (no build, no network)
+tests/history.unit.mjs  unit tests for the history store and recorder (on fake-indexeddb)
 tests/smoke.mjs         fast headless-DOM test of the built inbox against live data
 tests/firefox.mjs       real Firefox (WebDriver BiDi) end-to-end test + screenshots
 ```
@@ -105,7 +154,7 @@ just lint      # build + svelte-check + biome + Mozilla add-on linter (strict)
 just fmt       # format everything: biome (code, CSS, HTML, JSON, YAML, Markdown), shfmt, taplo, just
 just smoke     # fast headless-DOM test against your real notifications
 just e2e       # real headless Firefox Developer Edition test + screenshots (--dark, --read, --dev-build)
-just unit      # unit tests for the API client, URL helpers and history store
+just unit      # unit tests for the API client, sign-in and renewal, URL helpers and history store
 just ci        # everything CI runs: lint, zips, reproducible rebuild, tests against a fake GitHub
 just xpi       # unsigned .xpi in dist/ for a permanent Developer Edition install
 just zip       # extension + AMO source zip, then a check that neither contains secrets
@@ -159,8 +208,13 @@ the `gh` CLI's token, which carries far more scopes than a test browser should h
 **Fixture** runs use `tests/fake-github.mjs`: a stateful fake API with 12 notifications in 3 repos
 (issues, PRs and discussions in every state, a release, read and unread, a repo above the per-repo
 cap). It mirrors GitHub's GraphQL fragment validation, and the `no-discussions` scenario covers the
-batch with no Discussion fragment, which once turned every state icon grey. In Firefox the fake
-answers at the network layer (WebDriver BiDi), so the pages and the background share it.
+batch with no Discussion fragment, which once turned every state icon grey. It also fakes the two
+sign-in URLs: device codes a test approves, denies or expires, expiring access tokens, and
+single-use refresh tokens. In Firefox the fake answers at the network layer (WebDriver BiDi), so the
+pages and the background share it; the Firefox run signs in from the settings page, renews an
+expired token with three inbox tabs open (exactly one refresh), and checks the refused-refresh,
+change-of-scopes and sign-out paths. Live runs use a personal access token and never sign in (the
+sign-in URLs are failed at the network layer).
 
 ### CI
 
@@ -170,8 +224,8 @@ answers at the network layer (WebDriver BiDi), so the pages and the background s
 - **lint + release**: `just zip` (lint, zips, secret check) and `just reproducible` (rebuild from
   the AMO source zip in a clean directory and require byte-identical output); the zips are uploaded
   as an artifact.
-- **unit + smoke**: `just unit` (API client, URL helpers, history store) and `just smoke-fixtures`
-  (all workflows and scenarios, one of them without IndexedDB).
+- **unit + smoke**: `just unit` (API client, sign-in and renewal, URL helpers, history store) and
+  `just smoke-fixtures` (all workflows and scenarios, one of them without IndexedDB).
 - **e2e**: `just e2e-fixtures` on Firefox release and Developer Edition, light and dark, with
   screenshots uploaded as artifacts.
 
@@ -191,8 +245,8 @@ Developer Edition (and Nightly) can install unsigned add-ons permanently:
 3. `about:addons` → gear icon → "Install Add-on From File…" → pick
    `notification-inbox-for-github-<version>-unsigned.xpi`
 
-Repeat steps 2–3 to update; settings and token are kept. For a one-off session you can also use
-`about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" →
+Repeat steps 2–3 to update; settings and sign-in (or token) are kept. For a one-off session you can
+also use `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on…" →
 `.output/firefox-mv3/manifest.json`.
 
 ## Publishing to addons.mozilla.org
