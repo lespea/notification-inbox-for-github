@@ -22,10 +22,12 @@ install-deps:
 # Day-to-day development: a dev build (.output/firefox-mv3-dev) that rebuilds and reloads the
 # extension on every save, in Firefox Developer Edition (override with $FIREFOX) with the
 # persistent profile in .dev-profile/. An empty profile gets the fnox TEST_PAT as its token
-# (or $DEV_GITHUB_TOKEN); dev builds only, release builds never contain it.
+# (or $DEV_GITHUB_TOKEN); dev builds only, release builds never contain it. That token then sits
+# in the dev build's background.js and in the profile, so both directories are made owner-only.
 [doc('Hot-reloading dev build in Developer Edition (token from fnox TEST_PAT)')]
 dev:
-    mkdir -p .dev-profile
+    mkdir -p .dev-profile .output
+    chmod 700 .dev-profile .output
     DEV_GITHUB_TOKEN="${DEV_GITHUB_TOKEN:-$({{ fnox }} get TEST_PAT 2>/dev/null || true)}" {{ pnpm }} exec wxt -b firefox
 
 # Production build into .output/firefox-mv3
@@ -57,7 +59,8 @@ fmt-check:
 # `just dev` has run (release builds can't carry one themselves).
 [doc('Try the exact release build in Developer Edition (no reload)')]
 run *args: build
-    mkdir -p .dev-profile
+    mkdir -p .dev-profile .output
+    chmod 700 .dev-profile .output
     {{ pnpm }} exec web-ext run --source-dir {{ output }} --firefox "${FIREFOX:-firefoxdeveloperedition}" \
         --firefox-profile "$PWD/.dev-profile" --keep-profile-changes {{ args }}
 

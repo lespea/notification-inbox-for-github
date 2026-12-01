@@ -98,6 +98,10 @@ fails if a token-shaped string or a secrets file ends up in either. Building fro
 need fnox. To rotate the dev token, clear it in the dev profile's settings page and restart
 `just dev`.
 
+While you develop, that token sits in plain text in the dev build's `background.js` and in the
+profile. `just dev` and `just run` therefore make `.output/` and `.dev-profile/` readable by your
+user only (mode 700).
+
 ### dev vs run
 
 - `just dev` builds a **development** build and keeps watching: save a file and the extension
