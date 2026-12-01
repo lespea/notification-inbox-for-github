@@ -343,6 +343,47 @@ if (seed) {
   step('...and stays listed (read) after a refresh', !!$(`[data-row="${other.id}"]:not([data-unread])`));
 }
 
+// Unsubscribe reports what actually worked.
+if (fake) {
+  const toasts = (re) => $$('[aria-live] > div').filter((t) => re.test(t.textContent)).length;
+  await press('Escape');
+  for (let i = rows().length; i > 0; i--) await press('k');
+  const [failing, working] = rows().map((r) => r.dataset.row);
+  intercept = async (method, url) => {
+    if (method === 'PUT' && url.endsWith(`/threads/${failing}/subscription`))
+      return new Response('{}', { status: 500 });
+  };
+  const { warn } = console; // the inbox logs each failed call; expected here
+  console.warn = () => {};
+  await press('x');
+  await press('j');
+  await press('x');
+  await press('m');
+  await wait(50);
+  step(
+    'unsubscribe with one failure: the failed row is back, the other is gone',
+    !!$(`[data-row="${failing}"]`) && !$(`[data-row="${working}"]`),
+  );
+  step(
+    '...and the toasts count each',
+    toasts(/Unsubscribed from 1 thread/) === 1 && toasts(/Couldn't unsubscribe from 1 notification/) === 1,
+    $$('[aria-live] > div')
+      .map((t) => t.textContent.trim())
+      .join(' | '),
+  );
+  await press('Escape');
+  for (let i = rows().length; i > 0; i--) await press('k');
+  step('(the failing row is focused)', $('[data-focused]')?.dataset.row === failing);
+  await press('m');
+  await wait(50);
+  step(
+    'unsubscribe that fails entirely claims no success',
+    !!$(`[data-row="${failing}"]`) && toasts(/Unsubscribed from/) === 1 && toasts(/Couldn't unsubscribe/) === 2,
+  );
+  intercept = null;
+  console.warn = warn;
+}
+
 const groupRead = $$('button[title^="Mark everything in this repo read"]').find((b) => !b.disabled);
 if (groupRead) {
   await click(groupRead);

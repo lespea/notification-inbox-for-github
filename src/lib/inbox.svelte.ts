@@ -441,10 +441,10 @@ class Inbox {
     this.#pushBadge();
   }
 
-  /** Optimistically remove rows, run `fn` per item, put failures back. */
-  async #removeWith(ids: string[], fn: (n: Thread) => Promise<unknown>, verb: string) {
+  /** Optimistically remove rows, run `fn` per item, put failures back. Resolves to how many succeeded. */
+  async #removeWith(ids: string[], fn: (n: Thread) => Promise<unknown>, verb: string): Promise<number> {
     const items = this.#threads(ids).map((n) => $state.snapshot(n) as Thread);
-    if (!items.length) return;
+    if (!items.length) return 0;
     this.#dropRows(ids);
     const failed = await runPool(items, fn);
     const failedIds = new Set(failed.map((n) => n.id));
@@ -454,6 +454,7 @@ class Inbox {
       this.#pushBadge();
       this.toast(`Couldn't ${verb} ${failed.length} notification(s)`, 'error');
     }
+    return items.length - failed.length;
   }
 
   markDone(ids: string[]) {
@@ -470,7 +471,7 @@ class Inbox {
   async unsubscribe(ids: string[]) {
     const gh = this.#gh;
     if (!gh || !ids.length) return;
-    await this.#removeWith(
+    const done = await this.#removeWith(
       ids,
       async (n) => {
         await gh.unsubscribe(n.id);
@@ -478,7 +479,8 @@ class Inbox {
       },
       'unsubscribe from',
     );
-    this.toast(`Unsubscribed from ${ids.length} thread(s)`);
+    // Failures have their own (error) toast; only claim what worked.
+    if (done) this.toast(`Unsubscribed from ${done} thread(s)`);
   }
 
   async open(id: string, background: boolean) {
