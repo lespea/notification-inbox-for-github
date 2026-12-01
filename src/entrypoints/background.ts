@@ -1,4 +1,4 @@
-import { browser } from 'wxt/browser';
+import { type Browser, browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { GitHub } from '../lib/api';
 import { getSettings, inboxUrl, openSettingsTab, setSettings } from '../lib/settings';
@@ -38,6 +38,19 @@ async function seedDevToken() {
   if (__DEV_GITHUB_TOKEN__ && !(await getSettings()).token) await setSettings({ token: __DEV_GITHUB_TOKEN__ });
 }
 
+/**
+ * True for a message sent by one of the extension's own pages (inbox, settings). For a content
+ * script, `sender.url` is the web page it runs in, so this is false for anything on github.com.
+ */
+function fromOwnPage(sender: Browser.runtime.MessageSender): boolean {
+  return sender.url?.startsWith(browser.runtime.getURL('')) === true;
+}
+
+/** A count the badge can show: a non-negative (finite) integer. */
+function isBadgeCount(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0;
+}
+
 /** Focus an existing inbox tab if there is one, otherwise open a new one. */
 async function openInbox() {
   try {
@@ -72,18 +85,23 @@ export default defineBackground(() => {
   browser.action.onClicked.addListener(() => openInbox());
 
   browser.runtime.onMessage.addListener((raw, sender) => {
-    const msg = raw as Message;
+    // Only this extension's own contexts. (onMessage shouldn't deliver anything else; checked anyway.)
+    if (sender.id !== browser.runtime.id) return;
+    // The content script runs in web pages, so a message is not trusted to be well-formed: the
+    // type is only what it should look like, and every field is checked before use.
+    const msg = raw as Message | null | undefined;
     switch (msg?.type) {
       case 'open-inbox': // from the github.com content script
-        if (msg.newTab || sender.tab?.id == null) {
+        if (msg.newTab === true || sender.tab?.id == null) {
           return browser.tabs.create({ url: inboxUrl(), active: true, openerTabId: sender.tab?.id });
         }
         return browser.tabs.update(sender.tab.id, { url: inboxUrl() });
-      case 'badge': // from the inbox page after it changes things
-        setBadge(msg.count);
+      case 'badge': // from the inbox page after it changes things; never from a content script
+        if (fromOwnPage(sender) && isBadgeCount(msg.count)) setBadge(msg.count);
         return;
-      case 'poll':
-        return poll();
+      case 'poll': // extension pages only
+        if (fromOwnPage(sender)) return poll();
+        return;
     }
   });
 

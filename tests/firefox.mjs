@@ -275,6 +275,34 @@ step(
   'Save & test with an empty input keeps (and re-tests) the stored token',
   (await storedToken()) === savedToken && (await evaluate(`document.body.textContent.includes('Authenticated as')`)),
 );
+// The background takes badge updates from the extension's own pages only (this is one; the inbox
+// sends them) and ignores counts that aren't non-negative integers. Retried, since a background
+// poll may set the badge in between.
+step(
+  'background accepts a badge count from an extension page',
+  await until(
+    `(async () => {
+      await browser.runtime.sendMessage({ type: 'badge', count: 42 });
+      return (await browser.action.getBadgeText({})) === '42';
+    })()`,
+    5000,
+  ),
+);
+const badBadges = JSON.parse(
+  await evaluate(`(async () => {
+    const seen = [];
+    for (const count of [-5, 1.5, '7x']) {
+      await browser.runtime.sendMessage({ type: 'badge', count });
+      seen.push(await browser.action.getBadgeText({}));
+    }
+    return JSON.stringify(seen);
+  })()`),
+);
+step(
+  'background ignores malformed badge counts',
+  !badBadges.some((t) => ['-5', '1.5', '7x'].includes(t)),
+  badBadges.join(', '),
+);
 console.log(`  screenshot: ${await screenshot('options')}`);
 await clickButton('Remove token');
 step(
