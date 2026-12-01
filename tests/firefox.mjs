@@ -528,11 +528,30 @@ if (fixtures) await evaluate(`browser.storage.local.remove('token').then(() => t
 
 // ---------------------------------------------------------------- github.com redirect
 
-await navigate('https://github.com/');
+// browsingContext.navigate and traverseHistory can return while the tab's previous document is
+// still the current one (seen on CI right after a history traversal: the next script.evaluate ran
+// in the old page, which the pending load then replaced). So before touching a page, wait until
+// the document that answers is the expected one and has finished loading.
+const settled = async (ok) => {
+  let seen = '';
+  for (let i = 0; i < 150; i++, await wait(100)) {
+    try {
+      const [href, state] = JSON.parse(await evaluate(`JSON.stringify([location.href, document.readyState])`));
+      seen = `${href} (${state})`;
+      if (ok(href) && state === 'complete') return href;
+    } catch {} // no document to ask in the middle of a navigation
+  }
+  throw new Error(`the tab did not settle on the expected page; last seen: ${seen}`);
+};
+const openGitHub = async (url) => {
+  await navigate(url);
+  await settled((href) => href === url);
+};
+
+await openGitHub('https://github.com/');
 await evaluate(
-  `(() => { const a = document.createElement('a'); a.href = '/notifications'; a.id = 'ghni-test'; a.textContent = 'n'; document.body.prepend(a); return true; })()`,
+  `(() => { const a = document.createElement('a'); a.href = '/notifications'; a.id = 'ghni-test'; a.textContent = 'n'; document.body.prepend(a); a.click(); return true; })()`,
 );
-await evaluate(`document.getElementById('ghni-test').click()`);
 let url = '';
 for (let i = 0; i < 50 && !url.startsWith(BASE); i++) {
   await wait(200);
@@ -542,7 +561,7 @@ step('clicking a /notifications link on github.com opens the inbox', url === `${
 
 // Page script can dispatch clicks with modifier keys set. Only a real (trusted) modifier-click
 // opens the inbox in a new tab; a synthetic one redirects the current tab like any other click.
-await navigate('https://github.com/');
+await openGitHub('https://github.com/');
 const tabsBefore = (await allContexts()).length;
 await evaluate(`(() => {
   const a = document.createElement('a');
@@ -579,7 +598,7 @@ const waitForUrl = async (ok) => {
   }
   return u;
 };
-await navigate('https://github.com/');
+await openGitHub('https://github.com/');
 await evaluate(
   `(history.pushState({}, '', '/notifications'), window.dispatchEvent(new PopStateEvent('popstate')), true)`,
 );
@@ -588,13 +607,20 @@ step('being on /notifications opens the inbox', url === `${BASE}/inbox.html`, ur
 await send('browsingContext.traverseHistory', { context: ctx, delta: -1 });
 url = await waitForUrl((u) => !u.startsWith(BASE));
 step('Back from there skips the replaced /notifications entry', url === 'https://github.com/', url);
+// The page Back returned to may still be loading; let it finish before navigating on.
+await settled((href) => href === 'https://github.com/');
 
-await navigate('https://github.com/?native=1');
-await evaluate(
-  `(() => { const a = document.createElement('a'); a.href = '/notifications'; a.id = 'ghni-test'; a.textContent = 'n'; document.body.prepend(a); return true; })()`,
-);
-await evaluate(`document.getElementById('ghni-test').addEventListener('click', e => e.preventDefault()); true`);
-await evaluate(`document.getElementById('ghni-test').click()`);
+await openGitHub('https://github.com/?native=1');
+// The test's own listener keeps the click from loading GitHub's /notifications (a sign-in redirect).
+await evaluate(`(() => {
+  const a = document.createElement('a');
+  a.href = '/notifications';
+  a.textContent = 'n';
+  a.addEventListener('click', (e) => e.preventDefault());
+  document.body.prepend(a);
+  a.click();
+  return true;
+})()`);
 await wait(1000);
 url = await urlOf();
 step('?native=1 disables the redirect for the tab', url.startsWith('https://github.com/'), url);
