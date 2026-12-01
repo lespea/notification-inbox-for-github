@@ -152,7 +152,7 @@ smoke-fixtures: build
     {{ pnpm }} exec node tests/smoke.mjs --fixtures --read
     {{ pnpm }} exec node tests/smoke.mjs --fixtures --show-read
     {{ pnpm }} exec node tests/smoke.mjs --fixtures=no-discussions
-    {{ pnpm }} exec node tests/smoke.mjs --fixtures=no-discussions --read
+    {{ pnpm }} exec node tests/smoke.mjs --fixtures=no-discussions --read --no-indexeddb
 
 [doc('Real headless Firefox tests against the fake GitHub, light and dark ($FIREFOX picks the build)')]
 e2e-fixtures: build

@@ -5,6 +5,7 @@ import { browser } from 'wxt/browser';
 import { GitHub, runPool } from './api';
 import { Enricher, infoKey } from './enrich';
 import { fetchInbox } from './fetch-inbox';
+import { recorder } from './recorder';
 import {
   addOpened,
   DEFAULTS,
@@ -172,6 +173,16 @@ class Inbox {
       }
       this.load(true); // queued behind a load already in flight, whose result is now stale
     }
+    const gh = this.#gh;
+    recorder.configure({
+      enabled: s.historyEnabled,
+      token: s.token,
+      days: s.historyDays,
+      login: async () => {
+        if (!gh) throw new Error('no token');
+        return (await gh.user()).login;
+      },
+    });
     if (first || s.pollMinutes !== prev.pollMinutes) {
       clearInterval(this.#pollTimer);
       this.#pollTimer = setInterval(() => this.load(false), Math.max(1, s.pollMinutes) * 60_000);
@@ -205,7 +216,10 @@ class Inbox {
     }
     // Details (state, author) fill in after the spinner stops. A load that starts meanwhile is
     // fine: the enricher skips what another run is already fetching.
-    if (fresh) await this.#enricher?.run(Object.values(this.items)).catch((e) => console.error(e));
+    if (fresh) {
+      await this.#enricher?.run(Object.values(this.items)).catch((e) => console.error(e));
+      recorder.enriched(Object.values(this.items), (n) => this.infoFor(n));
+    }
   }
 
   /** One fetch under the current settings. False if it failed or the settings changed under it. */
@@ -236,6 +250,7 @@ class Inbox {
         }
       }
 
+      recorder.seen(Object.values(next), (n) => this.infoFor(n));
       const prevFocus = this.focusId;
       const prevIdx = prevFocus ? this.nav.indexOf(prevFocus) : -1;
       this.truncated = truncated;
@@ -365,6 +380,10 @@ class Inbox {
     }
     this.#pushBadge();
     const failed = await request(items);
+    recorder.stamp(
+      items.filter((n) => !failed.includes(n)).map((n) => n.id),
+      'read',
+    );
     if (failed.length) {
       for (const n of failed) {
         n.unread = true;
@@ -443,26 +462,31 @@ class Inbox {
     this.#pushBadge();
   }
 
-  /** Optimistically remove rows, run `fn` per item, put failures back. Resolves to how many succeeded. */
-  async #removeWith(ids: string[], fn: (n: Thread) => Promise<unknown>, verb: string): Promise<number> {
+  /** Optimistically remove rows, run `fn` per item, put failures back. Resolves to the ones that worked. */
+  async #removeWith(ids: string[], fn: (n: Thread) => Promise<unknown>, verb: string): Promise<Thread[]> {
     const items = this.#threads(ids).map((n) => $state.snapshot(n) as Thread);
-    if (!items.length) return 0;
+    if (!items.length) return [];
     this.#dropRows(ids);
     const failed = await runPool(items, fn);
     const failedIds = new Set(failed.map((n) => n.id));
-    this.#forgetOpened(items.filter((n) => !failedIds.has(n.id)).map((n) => n.id));
+    const worked = items.filter((n) => !failedIds.has(n.id));
+    this.#forgetOpened(worked.map((n) => n.id));
     if (failed.length) {
       for (const n of failed) this.items[n.id] = n;
       this.#pushBadge();
       this.toast(`Couldn't ${verb} ${failed.length} notification(s)`, 'error');
     }
-    return items.length - failed.length;
+    return worked;
   }
 
-  markDone(ids: string[]) {
+  async markDone(ids: string[]) {
     const gh = this.#gh;
     if (!gh) return;
-    return this.#removeWith(ids, (n) => gh.markDone(n.id), 'mark done');
+    const worked = await this.#removeWith(ids, (n) => gh.markDone(n.id), 'mark done');
+    recorder.stamp(
+      worked.map((n) => n.id),
+      'done',
+    );
   }
 
   markGroupDone(repo: string) {
@@ -481,8 +505,12 @@ class Inbox {
       },
       'unsubscribe from',
     );
+    recorder.stamp(
+      done.map((n) => n.id),
+      'unsubscribed',
+    );
     // Failures have their own (error) toast; only claim what worked.
-    if (done) this.toast(`Unsubscribed from ${done} thread(s)`);
+    if (done.length) this.toast(`Unsubscribed from ${done.length} thread(s)`);
   }
 
   async open(id: string, background: boolean) {
@@ -495,6 +523,7 @@ class Inbox {
   /** Called after the browser opened a row's link (middle/modifier click) or we did. */
   opened(id: string) {
     this.setFocus(id, false);
+    recorder.stamp([id], 'opened');
     if (this.doneMode) {
       // GitHub marks it read when the page loads; keep it listed until it's marked done.
       const at = Date.now();

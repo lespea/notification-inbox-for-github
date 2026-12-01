@@ -5,7 +5,10 @@
 // --fixtures[=scenario]: against the fake GitHub in tests/fake-github.mjs, with exact assertions.
 // No token or network needed (CI).
 //
-// Usage: [GITHUB_TOKEN=…] node tests/smoke.mjs [--fixtures[=no-discussions]] [--read] [--show-read]
+// The history (IndexedDB) runs on fake-indexeddb; --no-indexeddb leaves IndexedDB out, as some
+// private-browsing setups do, and checks the inbox works without it.
+//
+// Usage: [GITHUB_TOKEN=…] node tests/smoke.mjs [--fixtures[=no-discussions]] [--read] [--show-read] [--no-indexeddb]
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -45,6 +48,9 @@ HTMLDialogElement.prototype.showModal ??= function () {
   this.open = true;
 };
 Element.prototype.scrollIntoView ??= () => {};
+const idb = !process.argv.includes('--no-indexeddb');
+if (idb) await import('fake-indexeddb/auto');
+else delete globalThis.indexedDB;
 
 const mutations = [];
 const badges = [];
@@ -149,6 +155,30 @@ const step = (name, ok, extra = '') => {
   console.log(`${ok ? '✓' : '✗'} ${name}${extra ? `  (${extra})` : ''}`);
   assert.ok(ok, name);
 };
+const untilAsync = async (fn, ms = 10_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(100)) if (await fn()) return true;
+  return false;
+};
+/**
+ * Every record in the history database, or [] if the page hasn't created it yet. (Opening it here
+ * must not create it: an upgrade means it didn't exist, so that is aborted.)
+ */
+const historyRecords = () =>
+  new Promise((resolve) => {
+    if (!idb) return resolve([]);
+    const req = indexedDB.open('history');
+    req.onupgradeneeded = () => req.transaction.abort();
+    req.onerror = () => resolve([]);
+    req.onsuccess = () => {
+      const db = req.result;
+      const all = db.transaction('threads').objectStore('threads').getAll();
+      all.onsuccess = () => {
+        db.close();
+        resolve(all.result);
+      };
+    };
+  });
+const recordOf = async (id) => (await historyRecords()).find((r) => r.id === id);
 
 await until(() => $('[data-row]'));
 const enriched = await until(
@@ -195,6 +225,24 @@ if (seed) {
   step('opened thread GitHub no longer has is forgotten', !('opened:444444' in store));
   const row = $(`[data-row="${legacyRead.id}"]`);
   step('thread from the legacy map is listed, as read', !!row && !row.hasAttribute('data-unread'));
+}
+if (exp && idb) {
+  step(
+    'history: every listed thread recorded, under the account',
+    await untilAsync(async () => {
+      const recs = await historyRecords();
+      return recs.length === exp.items && recs.every((r) => r.account === 'octocat');
+    }),
+    `${(await historyRecords()).length}/${exp.items} records`,
+  );
+  const tokio = fake.threads.find((t) => t.subject.title.startsWith('Bump tokio'));
+  step(
+    'history: author and state from enrichment recorded',
+    await untilAsync(async () => {
+      const r = await recordOf(tokio.id);
+      return r?.author === 'user99' && r.state === 'merged' && r.url === 'https://github.com/acme/rocket/pull/99';
+    }),
+  );
 }
 step('reason/type chips rendered', $$('.chip').length > 0, `${$$('.chip').length} chips`);
 
@@ -310,6 +358,13 @@ const countBefore = document.title;
 await press('e');
 step('e marks selection done (rows removed)', rows().length === n - pick && $$('[data-selected]').length === 0);
 step('done sent DELETEs', mutations.filter((m) => m.startsWith('DELETE ')).length === pick);
+if (fake && idb) {
+  const doneIds = mutations.filter((m) => m.startsWith('DELETE ')).map((m) => m.split('/').at(-1));
+  step(
+    'history: done is stamped on the record',
+    await untilAsync(async () => (await Promise.all(doneIds.map(recordOf))).every((r) => r?.doneAt > 0)),
+  );
+}
 if (exp && workflow === 'done') {
   await wait(50);
   step(
