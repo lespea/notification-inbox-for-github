@@ -1181,6 +1181,12 @@ if (netFake) {
   // Sign in again from the settings page, this time with repo: the same account, other scopes.
   await goExt('options.html');
   step('settings say the sign-in has to be renewed', await until(`!!document.querySelector('[data-reauth]')`, 5000));
+  step(
+    '...and that a copied token does this too, with the link to revoke the access',
+    await evaluate(
+      `[...document.querySelectorAll('[data-reauth-copy] a')].some((a) => a.href === ${JSON.stringify(`https://github.com/settings/connections/applications/${CLIENT_ID}`)})`,
+    ),
+  );
   await evaluate(`(document.querySelector('[data-want-repo]').click(), true)`);
   await clickButton('Sign in with GitHub');
   await until(`!!document.querySelector('[data-user-code]')`, 10_000);

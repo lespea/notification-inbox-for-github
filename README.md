@@ -114,7 +114,9 @@ used.)
   this profile, the badge poll keeps renewing it; a profile left unused longer has to sign in again.
   So does one where you revoked the app on GitHub: the inbox then says "Sign in again" and the
   toolbar badge shows `!`. A renewal that fails for lack of network keeps the old pair and is tried
-  again later.
+  again later. Because a refresh token works only once, the same thing happens when a copy of it is
+  used somewhere else: if you are asked to sign in again for no reason you know of, revoke the app's
+  access on GitHub first (the settings page links to it), which makes every copy worthless.
 - **Sign out** deletes the tokens from this browser. The extension can't revoke them on GitHub (that
   needs a client secret), so the settings page links to the app's page under GitHub → Settings →
   Applications, where you can revoke it (for every browser profile at once).

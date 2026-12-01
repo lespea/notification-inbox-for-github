@@ -174,9 +174,14 @@
   {#if oauth}
     <p class="mb-1">Signed in as <strong data-login>{oauth.login}</strong></p>
     {#if oauth.invalid}
-      <p class="mb-3 text-closed" data-reauth>
-        GitHub no longer accepts this sign-in: it was not used for six months, or the extension's access was revoked on
-        GitHub. Sign in again to go on.
+      <p class="mb-2 text-closed" data-reauth>
+        GitHub no longer accepts this sign-in: it was not used for six months, the extension's access was revoked on
+        GitHub, or a renewal was cut off part-way. Sign in again to go on.
+      </p>
+      <p class="mb-3 text-[0.875rem]" data-reauth-copy>
+        The same happens when a copy of the sign-in's token is used somewhere else, because each one works only once.
+        If none of the above fits, <a href={AUTHORIZATION_URL} target="_blank" rel="noopener">revoke the access on GitHub</a>
+        before you sign in again: that makes every copy worthless.
       </p>
     {:else}
       <ul class="mb-2 text-[0.875rem] text-muted">
