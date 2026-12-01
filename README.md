@@ -47,9 +47,11 @@ A replacement for `github.com/notifications` built on the GitHub API:
   the code of a sign-in in progress and the refresh token, and never the access token.
 - **History.** The history is stored on this computer only, in the browser profile (IndexedDB in the
   extension's own storage, which the github.com content script can't read), unencrypted. It holds
-  notification titles, including those from private repositories, filed under your GitHub login
-  (never a token), and is never sent anywhere. Turn it off, change how long it is kept, or clear it
-  in the settings; turning it off deletes it.
+  notification titles, including those from private repositories, filed under your GitHub login, and
+  is never sent anywhere. With a sign-in that login is simply the one you signed in as; with a
+  pasted token, GitHub is asked once and the answer is remembered under a SHA-256 hash of the token
+  (no token itself is stored there). Turn it off, change how long it is kept, or clear it in the
+  settings; turning it off deletes it.
 - The only other requests are repository owners' avatars from `avatars.githubusercontent.com`,
   without any token. The extension pages' Content-Security-Policy lets them connect to nothing else.
   There are no servers of ours and no analytics.

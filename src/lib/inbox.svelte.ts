@@ -212,9 +212,15 @@ class Inbox {
       this.load(true); // queued behind a load already in flight, whose result is now stale
     }
     const gh = this.#gh;
+    // History is filed under the account: a sign-in's login as it is, a pasted token's looked up.
     recorder.configure({
       enabled: s.historyEnabled,
-      token: s.token,
+      identity:
+        cred?.kind === 'oauth'
+          ? { kind: 'login', login: cred.oauth.login }
+          : cred
+            ? { kind: 'token', token: cred.token }
+            : null,
       days: s.historyDays,
       login: async () => {
         if (!gh) throw new Error('no token');
@@ -621,8 +627,9 @@ class Inbox {
     const u = id === undefined ? this.undos.at(-1) : this.undos.find((x) => x.id === id);
     if (!u) return;
     this.undos = this.undos.filter((x) => x !== u);
+    // The client is replaced only when the account changes (not when a sign-in's token is renewed).
     if (u.gh !== this.#gh) {
-      this.toast("Can't undo: the GitHub token changed since", 'error');
+      this.toast("Can't undo: the GitHub account changed since", 'error');
       return;
     }
     await this.#restore(u.gh, u.items, u.kind === 'unsubscribe');

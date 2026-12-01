@@ -56,11 +56,14 @@ const mutations = [];
 const badges = [];
 /** The Authorization header of every API request, in order. */
 const apiAuth = [];
+/** GET /user requests (the history asks whose a pasted token is, once). */
+let userLookups = 0;
 /** Set by a test to delay or replace API responses: async (method, url, opts) => Response | undefined. */
 let intercept = null;
 globalThis.fetch = async (url, opts = {}) => {
   const method = opts.method ?? 'GET';
   if (String(url).startsWith('https://api.github.com/')) apiAuth.push(opts.headers?.Authorization ?? '');
+  if (String(url) === 'https://api.github.com/user') userLookups++;
   const read = method === 'GET' || String(url).endsWith('/graphql');
   if (!read)
     mutations.push(`${method} ${String(url).replace('https://api.github.com', '')}${opts.body ? ` ${opts.body}` : ''}`);
@@ -845,7 +848,7 @@ if (fake) {
   });
   const at = Date.now();
   const oauth = {
-    login: 'octocat',
+    login: 'oauth-octocat', // what /user said at sign-in; distinct from the pasted token's account
     scopes: ['notifications', 'repo'],
     accessToken: tokens.access_token,
     obtainedAt: at,
@@ -854,6 +857,8 @@ if (fake) {
     refreshExpiresAt: at + tokens.refresh_token_expires_in * 1000,
   };
   const bearer = () => `Bearer ${store.oauth?.accessToken}`;
+  const signedInRecords = async () => (await historyRecords()).filter((r) => r.account === oauth.login);
+  const lookupsBefore = userLookups;
   await idle();
   await storage.set({ token: '', oauth });
   await until(() => rows().length > 0 && apiAuth.at(-1) === bearer());
@@ -862,6 +867,14 @@ if (fake) {
     'signed in with GitHub: the inbox loads with the access token',
     rows().length > 0 && apiAuth.at(-1) === `Bearer ${tokens.access_token}`,
   );
+  if (idb) {
+    step(
+      "...and the history files what it lists under the sign-in's login, without asking GitHub who that is",
+      (await untilAsync(async () => (await signedInRecords()).length >= rows().length)) &&
+        userLookups === lookupsBefore,
+      `${(await signedInRecords()).length} records, ${userLookups - lookupsBefore} /user request(s)`,
+    );
+  }
 
   // GitHub ended the access token early (8 hours passed while the machine slept, say): the 401
   // renews it, and the request goes again with the new one.
@@ -886,9 +899,44 @@ if (fake) {
     rows()[0] === keep.row && rows().length === keep.count && keep.row.hasAttribute('data-selected'),
   );
   await press('Escape');
+  if (idb) {
+    const count = (await signedInRecords()).length;
+    await press('h');
+    step(
+      "after the renewal: still the same account's history, and still no /user request",
+      (await until(() => historyRows().length > 0)) &&
+        historyRows().length === count &&
+        $('[data-history]').textContent.includes(`for ${oauth.login}`) &&
+        userLookups === lookupsBefore,
+      `${historyRows().length} rows of ${count}`,
+    );
+    await press('h');
+    await until(() => rows().length > 0);
+  }
+
+  // Done, then Undo, on the sign-in's token.
+  {
+    await idle();
+    for (let i = rows().length; i > 0; i--) await press('k');
+    const id = $('[data-focused]').dataset.row;
+    const from = apiAuth.length;
+    await press('e');
+    await until(() => !!$('[data-undo]'));
+    await press('u');
+    await until(() => hasToast(/^Restored \d+ notification\(s\) to the inbox/));
+    step(
+      'signed in: Done then Undo puts the row back, every request with the access token',
+      !!$(`[data-row="${id}"]`) &&
+        mutations.includes(`DELETE /notifications/threads/${id}`) &&
+        apiAuth.slice(from).length > 0 &&
+        apiAuth.slice(from).every((a) => a === bearer()),
+    );
+  }
 
   // Close to expiry by the local clock: renewed before the request goes out, not after a 401.
   refreshes = fake.auth.refreshes;
+  await idle();
+  const firstRow = rows()[0];
   const before = store.oauth.accessToken;
   await storage.set({ oauth: { ...store.oauth, expiresAt: Date.now() - 1 } });
   await wait(50);
@@ -900,7 +948,7 @@ if (fake) {
     fake.auth.refreshes === refreshes + 1 &&
       store.oauth.accessToken !== before &&
       !apiAuth.slice(from).includes(`Bearer ${before}`) &&
-      rows()[0] === keep.row,
+      rows()[0] === firstRow,
   );
 
   // The refresh token is refused (revoked on GitHub, or six months unused): sign in again.

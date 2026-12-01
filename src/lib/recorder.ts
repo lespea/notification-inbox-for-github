@@ -3,6 +3,8 @@
 // Recording never gets in the inbox's way: every call here returns at once, the writes run one
 // after another in the background, and a failure is logged and otherwise ignored. Where IndexedDB
 // can't be opened (some private-browsing setups) nothing is recorded and db() resolves to null.
+//
+// Imports spell out `.ts` so tests/history.unit.mjs can load this file with Node's type stripping.
 import {
   cachedLogin,
   clampDays,
@@ -18,19 +20,37 @@ import {
   type Sighting,
   type Stamp,
   sha256,
-} from './history';
+} from './history.ts';
 import type { SubjectInfo, Thread } from './types';
-import { githubUrl, subjectHtmlUrl, subjectNumber } from './urls';
+import { githubUrl, subjectHtmlUrl, subjectNumber } from './urls.ts';
+
+/**
+ * Whose history it is: history rows belong to a GitHub account (its login).
+ *   login  "Sign in with GitHub": the login is known already, nothing is asked or hashed. Its access
+ *          token is renewed every few hours; that changes nothing here, and the recorder never
+ *          sees it. A sign-in that has to be renewed by signing in again still has its login, so
+ *          its history stays readable (the inbox fetches nothing meanwhile, so nothing new is
+ *          recorded either).
+ *   token  A pasted personal access token: GitHub is asked whose it is (`login` below), once; the
+ *          answer is remembered under a SHA-256 of the token, so the token isn't stored again.
+ */
+export type RecorderIdentity = { kind: 'login'; login: string } | { kind: 'token'; token: string };
 
 export interface RecorderConfig {
   /** The history setting. Turning it off deletes what is stored. */
   enabled: boolean;
-  /** The GitHub token in use ('' if none): history rows belong to the account it signs in. */
-  token: string;
+  /** The credential in use, as far as the history needs it; null if none. */
+  identity: RecorderIdentity | null;
   /** Keep threads this many days after they were last seen. */
   days: number;
-  /** Ask GitHub whose token it is. Called at most once per token: the answer is remembered. */
+  /** Ask GitHub whose token it is (`token` identities only). Called at most once per token. */
   login: () => Promise<string>;
+}
+
+/** Compared, never shown or stored: changes when the account (or the pasted token) does. */
+function identityKey(identity: RecorderIdentity | null | undefined): string {
+  if (!identity) return '';
+  return identity.kind === 'login' ? `login:${identity.login}` : `token:${identity.token}`;
 }
 
 function toSighting(n: Thread, info: SubjectInfo): Sighting {
@@ -50,10 +70,10 @@ function toSighting(n: Thread, info: SubjectInfo): Sighting {
   };
 }
 
-class Recorder {
+export class Recorder {
   #config: RecorderConfig | null = null;
   #db: Promise<IDBDatabase | null> | null = null;
-  /** The login of the current token's account; looked up on first use. */
+  /** The login of the current account; looked up on first use (a pasted token's). */
   #account: Promise<string | null> | null = null;
   /** The background writes, in order. */
   #tail: Promise<void> = Promise.resolve();
@@ -64,7 +84,8 @@ class Recorder {
   configure(next: RecorderConfig) {
     const prev = this.#config;
     this.#config = next;
-    if (prev?.token !== next.token) this.#account = null;
+    const switched = identityKey(prev?.identity) !== identityKey(next.identity);
+    if (switched) this.#account = null;
     if (prev?.enabled && !next.enabled) {
       // Turned off: delete everything, after whatever this tab is still writing. (The settings
       // page deletes too; this catches writes that were in flight when it did.)
@@ -77,7 +98,7 @@ class Recorder {
         .catch((e) => console.warn('history: could not delete the history', e))
         .then(() => this.#notify());
     }
-    if (prev && (prev.enabled !== next.enabled || prev.token !== next.token)) this.#notify();
+    if (prev && (prev.enabled !== next.enabled || switched)) this.#notify();
   }
 
   /** The history database, or null if this browser won't give us one. Opened once per page. */
@@ -90,12 +111,12 @@ class Recorder {
   }
 
   /**
-   * The GitHub login whose history this is, or null: history off, no token, no database, or GitHub
-   * could not be asked (that is retried the next time something asks).
+   * The GitHub login whose history this is, or null: history off, no credential, no database, or
+   * GitHub could not be asked about a pasted token (that is retried the next time something asks).
    */
   account(): Promise<string | null> {
     const config = this.#config;
-    if (!config?.enabled || !config.token) return Promise.resolve(null);
+    if (!config?.enabled || !config.identity) return Promise.resolve(null);
     if (!this.#account) {
       const lookup: Promise<string | null> = this.#lookUp(config).catch((e) => {
         console.warn('history: could not find out which GitHub account this is', e);
@@ -109,9 +130,11 @@ class Recorder {
 
   async #lookUp(config: RecorderConfig): Promise<string | null> {
     const db = await this.db();
-    if (!db) return null;
+    const identity = config.identity;
+    if (!db || !identity) return null;
+    if (identity.kind === 'login') return identity.login;
     // Remembered under a hash of the token, so the token is not stored a second time.
-    const hash = await sha256(config.token);
+    const hash = await sha256(identity.token);
     const cached = hash ? await cachedLogin(db, hash) : null;
     if (cached) return cached;
     const login = await config.login();
@@ -137,7 +160,7 @@ class Recorder {
 
   #enqueue(write: (db: IDBDatabase, account: string) => Promise<unknown>) {
     if (!this.#config?.enabled) return;
-    // The account as of now: a write must not land in the account of a token set later.
+    // The account as of now: a write must not land in the account of one signed in later.
     const whose = this.account();
     this.#tail = this.#tail
       .then(async () => {

@@ -1,4 +1,5 @@
-// Unit tests for the notification history store (src/lib/history.ts): `just unit`.
+// Unit tests for the notification history store (src/lib/history.ts) and the recorder that files
+// what the inbox sees under an account (src/lib/recorder.ts): `just unit`.
 //
 // The source is imported as it is (Node strips the types). Node has no IndexedDB, so fake-indexeddb
 // stands in for it: every test gets a database of its own from a fresh IDBFactory. The real
@@ -28,6 +29,7 @@ import {
   repoOptions,
   sha256,
 } from '../src/lib/history.ts';
+import { Recorder } from '../src/lib/recorder.ts';
 
 const T0 = Date.UTC(2026, 10, 1, 12, 0, 0);
 const iso = (ms) => new Date(ms).toISOString();
@@ -354,4 +356,95 @@ test('byRecent() and repoOptions(): most recently seen first', () => {
   assert.equal(ids(sorted), '6,1,2,3,4,5', 'seen together: the one with the newest activity first');
   assert.deepEqual(repoOptions(lib), ['acme/rocket', 'acme/docs', 'octo/tiny']);
   assert.deepEqual(repoOptions([]), []);
+});
+
+// ---------------------------------------------------------------- the recorder: whose history it is
+
+/** A thread as the API lists it. */
+const apiThread = (id, title = `Thread ${id}`) => ({
+  id: String(id),
+  unread: true,
+  reason: 'mention',
+  updated_at: iso(T0),
+  subject: { title, type: 'Issue', url: `https://api.github.com/repos/acme/rocket/issues/${id}` },
+  repository: { full_name: 'acme/rocket', owner: { avatar_url: '' } },
+});
+/** A recorder on the shared (fake) IndexedDB, and a way to wait until its writes are done. */
+async function recorderUnderTest(config) {
+  const rec = new Recorder();
+  const lookups = [];
+  rec.configure({
+    enabled: true,
+    days: 365,
+    login: async () => {
+      lookups.push('GET /user');
+      return 'pat-user';
+    },
+    ...config,
+  });
+  const db = await rec.db();
+  /** The records of `account` once they number `n` (writes run in the background). */
+  const recordsOf = async (account, n) => {
+    for (let i = 0; i < 100; i++, await new Promise((r) => setTimeout(r, 5))) {
+      const rows = await loadHistory(db, account);
+      if (rows.length >= n) return rows;
+    }
+    return loadHistory(db, account);
+  };
+  return { rec, db, lookups, recordsOf };
+}
+const login = (name) => ({ kind: 'login', login: name });
+
+test('recorder: a sign-in files history under its login, without asking GitHub or hashing anything', async () => {
+  await clearHistory(await openHistory());
+  const { rec, db, lookups, recordsOf } = await recorderUnderTest({ identity: login('oauth-user') });
+  assert.equal(await rec.account(), 'oauth-user');
+  rec.seen([apiThread(9001)], () => ({}));
+  assert.deepEqual(
+    (await recordsOf('oauth-user', 1)).map((r) => r.id),
+    ['9001'],
+  );
+  // The access token is renewed every few hours: the identity stays the same login.
+  const before = rec.account();
+  rec.configure({ enabled: true, days: 365, identity: login('oauth-user'), login: async () => 'x' });
+  assert.equal(rec.account(), before, 'a renewal keeps the account (same lookup, nothing asked)');
+  rec.seen([apiThread(9001), apiThread(9002)], () => ({}));
+  assert.equal((await recordsOf('oauth-user', 2)).length, 2);
+  // Another account signs in: its own history.
+  rec.configure({ enabled: true, days: 365, identity: login('someone-else'), login: async () => 'x' });
+  assert.equal(await rec.account(), 'someone-else');
+  rec.seen([apiThread(9003)], () => ({}));
+  assert.deepEqual(
+    (await recordsOf('someone-else', 1)).map((r) => r.id),
+    ['9003'],
+  );
+  assert.equal((await loadHistory(db, 'oauth-user')).length, 2);
+  assert.deepEqual(lookups, [], 'GitHub was never asked who the user is');
+  assert.equal(await cachedLogin(db, await sha256('oauth-user')), null, 'no login remembered under any hash');
+  // No credential: nothing is filed anywhere.
+  rec.configure({ enabled: true, days: 365, identity: null, login: async () => 'x' });
+  assert.equal(await rec.account(), null);
+});
+
+test('recorder: a pasted token is looked up once and remembered by hash; another token is asked again', async () => {
+  await clearHistory(await openHistory());
+  const { rec, db, lookups } = await recorderUnderTest({ identity: { kind: 'token', token: 'pat-one' } });
+  assert.equal(await rec.account(), 'pat-user');
+  assert.equal(await rec.account(), 'pat-user');
+  assert.deepEqual(lookups, ['GET /user']);
+  assert.equal(await cachedLogin(db, await sha256('pat-one')), 'pat-user');
+  // A fresh page (new recorder) with the same token: from the cache.
+  const again = await recorderUnderTest({ identity: { kind: 'token', token: 'pat-one' } });
+  assert.equal(await again.rec.account(), 'pat-user');
+  assert.deepEqual(again.lookups, []);
+  rec.configure({
+    enabled: true,
+    days: 365,
+    identity: { kind: 'token', token: 'pat-two' },
+    login: async () => 'other',
+  });
+  assert.equal(await rec.account(), 'other');
+  // Switching from the token to a sign-in of the same user: the login, as it is.
+  rec.configure({ enabled: true, days: 365, identity: login('pat-user'), login: async () => 'never' });
+  assert.equal(await rec.account(), 'pat-user');
 });

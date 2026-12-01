@@ -149,6 +149,8 @@ const blocked = [];
 const apiAuth = [];
 /** Milliseconds the fake takes to answer a token refresh (a test sets it to make contexts overlap). */
 let refreshDelay = 0;
+/** GET /user requests (fixtures): the history asks whose a pasted token is; a sign-in never needs to. */
+let userLookups = 0;
 await send('session.subscribe', { events: ['network.beforeRequestSent'] });
 // Request bodies (GraphQL queries) are only readable through a data collector.
 if (netFake) await send('network.addDataCollector', { dataTypes: ['request'], maxEncodedDataSize: 1_000_000 });
@@ -168,6 +170,7 @@ handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
   if (netFake) {
     // A body-less PATCH/DELETE has no request data to collect.
     const body = request.method === 'GET' ? null : await requestBody(request.request).catch(() => null);
+    if (request.method === 'GET' && request.url === 'https://api.github.com/user') userLookups++;
     if (request.url.startsWith('https://api.github.com/')) {
       apiAuth.push(request.headers.find((h) => h.name.toLowerCase() === 'authorization')?.value.value ?? '');
     }
@@ -843,8 +846,10 @@ if (netFake) {
     return false;
   };
 
-  // Signed out, no pasted token either.
-  await evaluate(`browser.storage.local.remove(['token', 'oauth']).then(() => true)`);
+  // Signed out, no pasted token either; the history (turned off above) on again, and empty.
+  await evaluate(
+    `browser.storage.local.remove(['token', 'oauth']).then(() => browser.storage.local.set({ historyEnabled: true })).then(() => true)`,
+  );
   await goExt('options.html');
 
   // The CSP lets extension pages reach the two login URLs (the fake answers 404 to a client ID
@@ -937,10 +942,18 @@ if (netFake) {
 
   // The inbox on the sign-in, in three tabs at once.
   await goExt('inbox.html');
+  const lookupsAtInbox = userLookups;
   step(
     'inbox loads with the OAuth access token',
     (await until(`document.querySelectorAll('[data-row]').length > 0`)) &&
       apiAuth.at(-1) === `Bearer ${signedIn.accessToken}`,
+  );
+  const rowCount = await evaluate(`document.querySelectorAll('[data-row]').length`);
+  step(
+    "the history files the sign-in's notifications under its login, without asking GitHub who that is",
+    (await waitFor(async () => (await historyRecords()).filter((r) => r.account === 'octocat').length >= rowCount)) &&
+      userLookups === lookupsAtInbox,
+    `${(await historyRecords()).length} records, ${userLookups - lookupsAtInbox} /user request(s)`,
   );
   for (let i = 0; i < 2; i++) {
     await evaluate(
@@ -982,6 +995,17 @@ if (netFake) {
   const notices = await Promise.all(
     tabs.map((t) => evaluateIn(t, `document.body.textContent.includes('Sign in again')`)),
   );
+  const recordsBefore = (await historyRecords()).filter((r) => r.account === 'octocat').length;
+  await key('h');
+  step(
+    "after the renewal: the same account's history, rows listed, and still no /user request",
+    (await until(`document.querySelectorAll('[data-history-row]').length === ${recordsBefore}`, 10_000)) &&
+      (await evaluate(`document.querySelector('[data-history]').textContent.includes('for octocat')`)) &&
+      userLookups === lookupsAtInbox,
+    `${recordsBefore} records`,
+  );
+  await key('h');
+  await until(`document.querySelectorAll('[data-row]').length > 0`, 10_000);
   step(
     '...every tab keeps working with the new token',
     (await Promise.all(tabs.map(rowsIn))).every((n) => n > 0) &&

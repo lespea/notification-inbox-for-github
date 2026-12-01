@@ -32,7 +32,7 @@
       private-browsing setups). The inbox works as usual.
     </p>
   {:else if !inbox.hasToken}
-    <p class="py-16 text-center text-base text-muted">Add a GitHub token in the settings to see its history.</p>
+    <p class="py-16 text-center text-base text-muted">Sign in with GitHub (or add a token) in the settings to see your history.</p>
   {:else if historyView.status === 'no-account'}
     <p class="py-16 text-center text-base text-muted">
       Couldn't tell which GitHub account the token belongs to, so there's no history to show yet.
