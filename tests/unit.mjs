@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { activityText, lastItem, newSince, TIMELINE_VARS, toActivity } from '../src/lib/activity.ts';
-import { ApiError, GitHub, parseTokenExpiration } from '../src/lib/api.ts';
+import { ApiError, GitHub, parseTokenExpiration, pollDue, pollUnread } from '../src/lib/api.ts';
 import {
   Auth,
   accessKey,
@@ -607,6 +607,66 @@ test('pollAgainAt: when a list or count request was sent, plus its X-Poll-Interv
   assert.equal(gh.pollAgainAt, NOW + 300_000, 'a 304 carries it too');
   await gh.unreadCount();
   assert.equal(gh.pollAgainAt, 0, 'no header, no wish');
+});
+
+test('pollDue(): a timer may poll from a few seconds before GitHub wants it, and always before the first answer', () => {
+  assert.equal(pollDue(0, NOW), true);
+  assert.equal(pollDue(NOW + 60_000, NOW), false);
+  assert.equal(pollDue(NOW + 60_000, NOW + 54_000), false);
+  assert.equal(pollDue(NOW + 60_000, NOW + 55_000), true, 'a timer of the same period fires a little early or late');
+  assert.equal(pollDue(NOW + 60_000, NOW + 120_000), true);
+});
+
+test('pollUnread(): what one badge poll leaves makes the next one conditional, timed ones wait, and a change is told', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const fake = createFakeGitHub();
+  globalThis.fetch = async (url, opts = {}) => {
+    const r = fake.handle(opts.method ?? 'GET', String(url), opts.body ?? null, opts.headers);
+    return new Response(r.body, { status: r.status, headers: r.headers });
+  };
+  // A new client every time, as in the background page, which is suspended between polls.
+  const poll = (last, options) => pollUnread(new GitHub(TOKEN), last, options);
+  const unread = fake.threads.filter((x) => x.unread);
+
+  const first = await poll(null, { timed: true });
+  assert.equal(first.changed, true, 'nothing to compare with: tell');
+  assert.deepEqual({ ...first.last, etag: '' }, { count: unread.length, etag: '', pollAgainAt: NOW + 60_000 });
+  assert.deepEqual(fake.requests, { 200: 1, 304: 0 });
+
+  // The alarm, a minute later at the earliest: before that it doesn't ask.
+  t.mock.timers.tick(30_000);
+  assert.equal(await poll(first.last, { timed: true }), null);
+  assert.deepEqual(fake.requests, { 200: 1, 304: 0 });
+  // Somebody asking (an extension page, a change of credentials) is answered whenever.
+  const asked = await poll(first.last);
+  assert.deepEqual(asked, { last: { ...first.last, pollAgainAt: NOW + 90_000 }, changed: false });
+  assert.deepEqual(fake.requests, { 200: 1, 304: 1 });
+
+  t.mock.timers.tick(60_000);
+  unread[0].unread = false;
+  const second = await poll(asked.last, { timed: true });
+  assert.deepEqual([second.last.count, second.changed], [unread.length - 1, true]);
+  assert.notEqual(second.last.etag, first.last.etag);
+  assert.deepEqual(fake.requests, { 200: 2, 304: 1 });
+
+  // GitHub under load asks for five minutes: three alarms in between are let go.
+  fake.api.pollInterval = 300;
+  t.mock.timers.tick(60_000);
+  let last = (await poll(second.last, { timed: true })).last;
+  for (let minute = 1; minute <= 4; minute++) {
+    t.mock.timers.tick(60_000);
+    last = (await poll(last, { timed: true }))?.last ?? last;
+  }
+  assert.deepEqual(
+    fake.requests,
+    { 200: 2, 304: 2 },
+    'polled at 0 (which asked for 5 minutes), then not at 1, 2, 3 and 4',
+  );
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(await poll(last, { timed: true }), {
+    last: { ...last, pollAgainAt: Date.now() + 300_000 },
+    changed: false,
+  });
 });
 
 test('lists and the count against the fake GitHub: 304 until something changes, wherever it is', async () => {

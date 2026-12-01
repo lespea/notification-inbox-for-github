@@ -2,7 +2,7 @@
 import { tick } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { browser } from 'wxt/browser';
-import { ApiError, GitHub, runPool } from './api';
+import { ApiError, GitHub, pollDue, runPool } from './api';
 import { accessKey, accountKey, type Credential } from './auth';
 import { Enricher, infoKey } from './enrich';
 import { fetchInbox } from './fetch-inbox';
@@ -251,8 +251,25 @@ class Inbox {
     });
     if (first || s.pollMinutes !== prev.pollMinutes) {
       clearInterval(this.#pollTimer);
-      this.#pollTimer = setInterval(() => this.load(false), Math.max(1, s.pollMinutes) * 60_000);
+      this.#pollTimer = setInterval(() => this.#poll(), Math.max(1, s.pollMinutes) * 60_000);
     }
+  }
+
+  /**
+   * The poll timer fired. A hidden tab doesn't poll: it loads when it is shown again (App.svelte),
+   * and until then when the background's badge poll, the one request that is always made, finds
+   * that the unread list has changed (see unreadChanged). Nor is GitHub asked before the
+   * X-Poll-Interval it answered the last load with is over.
+   */
+  #poll() {
+    if (document.visibilityState === 'hidden') return;
+    if (this.#gh && !pollDue(this.#gh.pollAgainAt)) return;
+    this.load(false);
+  }
+
+  /** The background's badge poll found the unread list changed: a hidden tab, which doesn't poll, loads. */
+  unreadChanged() {
+    if (document.visibilityState === 'hidden') this.load(false);
   }
 
   /**

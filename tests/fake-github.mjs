@@ -18,7 +18,8 @@
 // handle()'s fourth argument. A list's ETag is GitHub's in every way that matters (checked against
 // the real API): it stands for the body alone, not the Link header, so two pages with the same
 // threads share one whatever follows them; a 304 has no Link header; and If-Modified-Since is
-// ignored. `requests` counts the list requests by how they were answered (200 or 304).
+// ignored. `requests` counts the list requests by how they were answered (200 or 304), and
+// `api.pollInterval` is the X-Poll-Interval they carry (seconds; GitHub: 60, 0 for no header).
 //
 // It also fakes the two github.com login URLs of the OAuth device flow (see `auth` below): device
 // codes, expiring access tokens and single-use refresh tokens. Nothing happens by time: a test
@@ -337,6 +338,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
   };
   /** List requests so far, by status. */
   const requests = { 200: 0, 304: 0 };
+  const api = { pollInterval: 60 };
 
   function list(u, headers) {
     const all = u.searchParams.get('all') === 'true';
@@ -352,12 +354,13 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     const links = [];
     if (page < last) links.push(link(page + 1, 'next'), link(last, 'last'));
     if (page > 1) links.push(link(1, 'first'), link(page - 1, 'prev'));
-    const res = json(items.slice((page - 1) * perPage, page * perPage), 200, { 'X-Poll-Interval': '60' });
+    const poll = api.pollInterval ? { 'X-Poll-Interval': String(api.pollInterval) } : {};
+    const res = json(items.slice((page - 1) * perPage, page * perPage), 200, poll);
     // GitHub sends the weak form with a 200 and the strong one with a 304, and compares weakly.
     const tag = bodyTag(res.body);
     if ((header(headers, 'if-none-match') ?? '').replace(/^W\//, '') === tag) {
       requests[304]++;
-      return { status: 304, headers: { ETag: tag, 'X-Poll-Interval': '60' }, body: null };
+      return { status: 304, headers: { ETag: tag, ...poll }, body: null };
     }
     requests[200]++;
     res.headers.ETag = `W/${tag}`;
@@ -625,7 +628,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     return json({ message: `fake GitHub: no route for ${method} ${path}` }, 404);
   }
 
-  return { handle, mutations, threads, auth, requests };
+  return { handle, mutations, threads, auth, requests, api };
 }
 
 /** What the inbox should show for the fake's threads (not injected; used by the tests in Node). */

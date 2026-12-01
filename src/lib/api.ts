@@ -95,6 +95,35 @@ export interface UnreadCount {
   etag: string | null;
 }
 
+/**
+ * Whether a poll timer that fires at `now` may poll, given the client's `pollAgainAt` (the same
+ * times: epoch ms). Timers fire a little early as well as late, so a few seconds short of it counts.
+ */
+export function pollDue(pollAgainAt: number, now = Date.now()): boolean {
+  return now >= pollAgainAt - 5000;
+}
+
+/** What a badge poll leaves for the next one: its answer, and when GitHub wants to be polled again. */
+export type LastPoll = UnreadCount & { pollAgainAt: number };
+
+/**
+ * One poll for the badge, given what the last one left (null: there was none, or it was another
+ * account's). `changed` says the unread list is not what it was then. A `timed` poll (a timer's,
+ * not one somebody asked for) resolves to null, without asking, while GitHub doesn't want one.
+ */
+export async function pollUnread(
+  gh: GitHub,
+  last: LastPoll | null,
+  { timed = false, now = Date.now() } = {},
+): Promise<{ last: LastPoll; changed: boolean } | null> {
+  if (timed && last && !pollDue(last.pollAgainAt, now)) return null;
+  const { count, etag } = await gh.unreadCount(last);
+  return {
+    last: { count, etag, pollAgainAt: gh.pollAgainAt },
+    changed: !last || last.count !== count || last.etag !== etag,
+  };
+}
+
 /** The longest rate-limit wait (seconds) that is sat out; a longer one fails the request instead. */
 const MAX_WAIT = 90;
 /** GitHub's advice when a rate-limited response doesn't say when to come back: wait a minute. */

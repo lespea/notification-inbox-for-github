@@ -40,7 +40,10 @@ A replacement for `github.com/notifications` built on the GitHub API:
 - Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background), `p` (peek), `x`, `*`, `r`, `R`,
   `e`, `E`, `A` (done for everything listed), `m`, `u` (undo), `h` (history), `z`/`Z`, `/`, `.`,
   `?`.
-- Toolbar badge with the unread count, polled every 2 min (configurable).
+- Toolbar badge with the unread count, polled every 2 min (configurable). Polls are conditional
+  requests: while nothing has changed GitHub answers 304, which doesn't count against the rate
+  limit. An inbox tab polls too while it is visible; a hidden one waits for the badge poll to find
+  something new, and refreshes when you come back to it.
 - `github.com/notifications`, the bell and `g n` all redirect to the inbox. Use
   `github.com/notifications?native=1` for GitHub's own page (stays native for that tab; `?native=0`
   undoes it).

@@ -73,7 +73,24 @@ globalThis.fetch = async (url, opts = {}) => {
   }
   return read ? realFetch(url, opts) : new Response(null, { status: 205 });
 };
-const listeners = () => ({ addListener() {}, removeListener() {} });
+/** The page's runtime.onMessage listeners: `fromBackground` is the background sending it a message. */
+const messageListeners = new Set();
+const fromBackground = (message) => {
+  for (const l of [...messageListeners]) l(message, { id: 'smoke@test' });
+};
+// The page's interval timers, so a test can fire one (the poll timer's period is minutes).
+const intervals = new Map();
+const realSetInterval = globalThis.setInterval;
+const realClearInterval = globalThis.clearInterval;
+globalThis.setInterval = (fn, ms, ...args) => {
+  const id = realSetInterval(fn, ms, ...args);
+  intervals.set(id, { fn, ms });
+  return id;
+};
+globalThis.clearInterval = (id) => {
+  intervals.delete(id);
+  realClearInterval(id);
+};
 // storage.local over `store`, and storage.session over a store of its own. Like the real thing,
 // every change is reported to the onChanged listeners of every extension page: here that is the
 // inbox under test, so the test changing storage through this looks to the inbox exactly like
@@ -137,7 +154,10 @@ globalThis.browser = {
     sendMessage: async (m) => {
       if (m?.type === 'badge') badges.push(m.count);
     },
-    onMessage: listeners(),
+    onMessage: {
+      addListener: (l) => messageListeners.add(l),
+      removeListener: (l) => messageListeners.delete(l),
+    },
     openOptionsPage() {},
   },
   storage: {
@@ -483,6 +503,48 @@ if (fake) {
     fake.requests[304] > before[304] && fake.requests[200] === before[200] && rows().length === before.rows,
     `200: ${before[200]} -> ${fake.requests[200]}, 304: ${before[304]} -> ${fake.requests[304]}`,
   );
+}
+
+// The poll timer (every 2 min by default). It waits out GitHub's X-Poll-Interval, and a hidden tab
+// doesn't poll at all: the background's badge poll tells it when the unread list has changed.
+if (fake) {
+  const timers = () => [...intervals.values()].filter((t) => t.ms === 2 * 60_000);
+  const listRequests = () => fake.requests[200] + fake.requests[304];
+  /** Fire the poll timer (or run `act`) and say how many list requests followed. */
+  const requestsAfter = async (act = () => timers()[0].fn()) => {
+    const before = listRequests();
+    act();
+    await wait(150);
+    await until(() => !$('.animate-spin'));
+    return listRequests() - before;
+  };
+  const show = (state) => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  step('one poll timer, at the interval from the settings', timers().length === 1, `${timers().length}`);
+
+  await refresh(); // answered with X-Poll-Interval: 60
+  step("the poll timer does not ask again within GitHub's X-Poll-Interval", (await requestsAfter()) === 0);
+  fake.api.pollInterval = 0;
+  await refresh();
+  step('...and polls once it is over', (await requestsAfter()) === 1);
+  step(
+    'the background reporting a change is nothing to a visible tab: it polls itself',
+    (await requestsAfter(() => fromBackground({ type: 'unread-changed' }))) === 0,
+  );
+
+  show('hidden');
+  step('a hidden tab does not poll', (await requestsAfter()) === 0);
+  step(
+    '...but loads when the background reports that the unread list changed',
+    (await requestsAfter(() => fromBackground({ type: 'unread-changed' }))) === 1,
+  );
+  step(
+    '...and at nothing else the background says',
+    (await requestsAfter(() => fromBackground({ type: 'something-else' }))) === 0,
+  );
+  show('visible');
+  step('shown again, it polls', (await requestsAfter()) === 1);
+  delete document.visibilityState;
+  fake.api.pollInterval = 60;
 }
 
 const toastTexts = () => $$('[aria-live] > div').map((t) => t.textContent.trim());

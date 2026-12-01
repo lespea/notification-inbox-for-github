@@ -759,6 +759,29 @@ if (legacyOpened) {
     await until(`!document.querySelector('[data-row="${x}"]')`, 5000),
   );
   step('...and is forgotten', !(await openedKeys()).includes(`opened:${x}`));
+
+  // The second tab is in the background: hidden, so it doesn't poll. The background's badge poll
+  // tells it when the unread list has changed (`unread-changed`). Sent from this page here: the
+  // background's own requests don't pass through the fake (BiDi doesn't see them), so its poll
+  // can't find anything; tests/unit.mjs covers that half (pollUnread).
+  const unreadChanged = () => evaluate(`browser.runtime.sendMessage({ type: 'unread-changed' }).then(() => true)`);
+  const listed2 = JSON.parse(
+    await in2(`JSON.stringify([...document.querySelectorAll('[data-row]')].map((r) => r.dataset.row))`),
+  );
+  const arriving = netFake.threads.find((t) => !t.unread && !t.done && !listed2.includes(t.id));
+  assert.ok(arriving, 'no read thread left to make unread');
+  const was = arriving.updated_at;
+  const in2Until = async (expression, ms = 10_000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await wait(200)) if (await in2(expression)) return true;
+    return false;
+  };
+  step('(the second tab is hidden)', (await in2(`document.visibilityState`)) === 'hidden');
+  Object.assign(arriving, { unread: true, updated_at: new Date().toISOString() });
+  await unreadChanged();
+  step('a hidden tab loads when it is told that the unread list changed', await in2Until(rowSel(arriving.id)));
+  Object.assign(arriving, { unread: false, updated_at: was });
+  await unreadChanged();
+  step('...each time', await in2Until(`!document.querySelector('[data-row="${arriving.id}"]')`));
   await send('browsingContext.close', { context: tab2 });
 }
 // ---------------------------------------------------------------- history (real IndexedDB)

@@ -148,9 +148,11 @@
     // Signed in or out, a token saved or removed, a sign-in renewed or lapsed: here or anywhere else.
     const offCredentials = onCredentialsChanged(reapply);
 
-    // Toolbar button: focus this tab instead of opening another.
+    // From the background. Toolbar button: focus this tab instead of opening another.
     const onMessage = (msg: unknown) => {
-      if ((msg as { type?: string })?.type !== 'focus-inbox') return;
+      const type = (msg as { type?: string })?.type;
+      if (type === 'unread-changed') inbox.unreadChanged();
+      if (type !== 'focus-inbox') return;
       return (async () => {
         const tab = await browser.tabs.getCurrent();
         if (tab?.id != null) await browser.tabs.update(tab.id, { active: true });

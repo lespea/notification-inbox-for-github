@@ -1,14 +1,15 @@
 import { type Browser, browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { GitHub, type UnreadCount } from '../lib/api';
+import { GitHub, type LastPoll, pollUnread } from '../lib/api';
 import { getCredential, onCredentialsChanged, savePat, tokenSource } from '../lib/session';
 import { getSettings, inboxUrl, openSettingsTab } from '../lib/settings';
 
 const ALARM = 'poll';
 /**
  * storage.session key: the last poll's answer (a count and the ETag of the list it was counted
- * from), which makes the next poll a conditional request. In storage because this page is suspended
- * between polls, and in the session's because it means nothing after a restart.
+ * from), which makes the next poll a conditional request, and when GitHub wants to be polled again.
+ * In storage because this page is suspended between polls, and in the session's because it means
+ * nothing after a restart.
  */
 const LAST_POLL = 'lastPoll';
 
@@ -45,18 +46,26 @@ async function ensureAlarm(reset = false) {
  * and settings pages renew it themselves as well, since this page may not be running.
  *
  * `fresh`: the credentials changed, so the last poll's answer may be another account's.
+ * `timed`: the alarm asks, which waits for the X-Poll-Interval GitHub answered the last poll with
+ * (a minute, normally: no more than the shortest period there is, but it is raised under load).
  */
-async function poll({ fresh = false } = {}) {
+async function poll({ fresh = false, timed = false } = {}) {
   if (fresh) await browser.storage.session.remove(LAST_POLL);
   if (!(await getCredential())) return setBadge('');
   try {
     const { pollMinutes } = await getSettings();
     const source = tokenSource({ earlyMs: (Math.max(1, pollMinutes) + 2) * 60_000 });
-    const last = (await browser.storage.session.get(LAST_POLL))[LAST_POLL] as UnreadCount | undefined;
+    const last = ((await browser.storage.session.get(LAST_POLL))[LAST_POLL] as LastPoll | undefined) ?? null;
     // No waiting out rate limits here: this is a suspendable event page, and the next alarm retries.
-    const now = await new GitHub(source, { retries: 0 }).unreadCount(last);
-    await browser.storage.session.set({ [LAST_POLL]: now });
-    setBadge(now.count);
+    const polled = await pollUnread(new GitHub(source, { retries: 0 }), last, { timed });
+    if (!polled) return;
+    await browser.storage.session.set({ [LAST_POLL]: polled.last });
+    setBadge(polled.last.count);
+    // Inbox tabs that are hidden don't poll; this is how they hear that there is something new.
+    // (After a change of credentials every tab loads again by itself.)
+    if (polled.changed && !fresh) {
+      browser.runtime.sendMessage({ type: 'unread-changed' }).catch(() => {}); // no inbox tab: nobody listening
+    }
   } catch (e) {
     console.warn('poll failed', e);
     // Rejected token, or a sign-in GitHub no longer renews: the user has to act (settings).
@@ -109,7 +118,7 @@ export default defineBackground(() => {
   // The promise is returned: while a listener's promise is pending Firefox puts off suspending
   // this page (once), which matters when the poll is renewing the sign-in.
   browser.alarms.onAlarm.addListener((a) => {
-    if (a.name === ALARM) return poll();
+    if (a.name === ALARM) return poll({ timed: true });
   });
 
   browser.storage.onChanged.addListener((changes, area) => {
