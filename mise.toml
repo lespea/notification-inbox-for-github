@@ -7,6 +7,7 @@ pnpm = "latest"
 # backend picks the musl build. Switch back to `just = "latest"` once aqua-registry is fixed.
 "github:casey/just" = "latest"
 jq = "latest"
+fnox = "latest"
 
 [settings]
 lockfile = true
