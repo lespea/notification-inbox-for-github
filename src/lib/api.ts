@@ -293,8 +293,8 @@ export class GitHub {
     return this.req('PUT', '/notifications', { last_read_at: lastReadAt, read: true });
   }
 
-  async graphql<T>(query: string): Promise<GraphQLResponse<T>> {
-    return (await this.req('POST', '/graphql', { query })).json();
+  async graphql<T>(query: string, variables?: Record<string, unknown>): Promise<GraphQLResponse<T>> {
+    return (await this.req('POST', '/graphql', variables ? { query, variables } : { query })).json();
   }
 
   /** GET an API path or URL. URLs taken from response data are fine: req() checks the origin. */

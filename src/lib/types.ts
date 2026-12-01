@@ -13,11 +13,23 @@ export type SubjectState =
   | 'answered'
   | 'release';
 
+/** Something that happened on a thread: who did what, and (when asked for) what it says. */
+export interface Activity {
+  /** A login; none for a deleted account. */
+  actor?: string;
+  /** "commented", "approved", "pushed"… */
+  verb: string;
+  at?: string;
+  text?: string;
+}
+
 /** Extra details fetched per thread (GraphQL / REST). Empty object = fetched, nothing known. */
 export interface SubjectInfo {
   url?: string;
   author?: string;
   state?: SubjectState;
+  /** Issues and pull requests: the latest comment, review, push or state change. */
+  latest?: Activity;
 }
 
 export interface RepoGroup {

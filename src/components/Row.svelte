@@ -2,6 +2,7 @@
   import BellSlash from '~icons/octicon/bell-slash-16';
   import Check from '~icons/octicon/check-16';
   import Read from '~icons/octicon/read-16';
+  import { activityText } from '../lib/activity';
   import { DIRECT_REASONS, reasonLabel, relTime } from '../lib/format';
   import { inbox } from '../lib/inbox.svelte';
   import type { Thread } from '../lib/types';
@@ -81,10 +82,18 @@
       onclick={onTitleClick}
       onauxclick={onTitleAux}>{n.subject.title}</a
     >
-    <div class="flex gap-2.5 text-xs text-muted">
+    <div class="flex flex-wrap gap-x-2.5 text-xs text-muted">
       {#if num}<span>#{num}</span>{/if}
       <span class={DIRECT_REASONS.has(n.reason) ? 'font-semibold text-accent' : ''}>{reasonLabel(n.reason)}</span>
-      {#if info.author}<span>{info.author}</span>{/if}
+      {#if info.author}<span title="Opened by {info.author}">{info.author}</span>{/if}
+      {#if info.latest}
+        <span
+          data-latest
+          class={n.unread ? 'text-fg' : ''}
+          title="Latest activity{info.latest.at ? `: ${new Date(info.latest.at).toLocaleString()}` : ''}"
+          >{activityText(info.latest)}</span
+        >
+      {/if}
     </div>
   </div>
   <time class="min-w-11 text-right text-xs text-muted" datetime={n.updated_at} title={new Date(n.updated_at).toLocaleString()}>

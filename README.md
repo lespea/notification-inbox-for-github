@@ -26,8 +26,9 @@ A replacement for `github.com/notifications` built on the GitHub API:
 - Per-repo "Done" (and, in Mark-read mode, "Mark repo read" and a global "Mark all read". With no
   filters active those are single API calls, bounded by the newest timestamp shown, so anything that
   arrives later stays unread).
-- Open/merged/closed/draft state and author (batched GraphQL). Unread items link straight to the
-  latest comment.
+- Open/merged/closed/draft state and author on every row, and for issues and pull requests who did
+  what last ("alice commented", "carol approved", "bob merged"), all from one batched GraphQL query.
+  Unread items link straight to the latest comment.
 - Click anywhere on a row to open it (new tab, or background per settings); Ctrl/⌘-click or
   middle-click opens it in the background.
 - Filter chips (reason, type) and a text filter (title, repo, `#123`).
@@ -210,14 +211,14 @@ the `gh` CLI's token, which carries far more scopes than a test browser should h
 
 **Fixture** runs use `tests/fake-github.mjs`: a stateful fake API with 12 notifications in 3 repos
 (issues, PRs and discussions in every state, a release, read and unread, a repo above the per-repo
-cap). It mirrors GitHub's GraphQL fragment validation, and the `no-discussions` scenario covers the
-batch with no Discussion fragment, which once turned every state icon grey. It also fakes the two
-sign-in URLs: device codes a test approves, denies or expires, expiring access tokens, and
-single-use refresh tokens. In Firefox the fake answers at the network layer (WebDriver BiDi), so the
-pages and the background share it; the Firefox run signs in from the settings page, renews an
-expired token with three inbox tabs open (exactly one refresh), and checks the refused-refresh,
-change-of-scopes and sign-out paths. Live runs use a personal access token and never sign in (the
-sign-in URLs are failed at the network layer).
+cap). It mirrors GitHub's GraphQL fragment and variable validation, and the `no-discussions`
+scenario covers the batch with no Discussion fragment, which once turned every state icon grey. It
+also fakes the two sign-in URLs: device codes a test approves, denies or expires, expiring access
+tokens, and single-use refresh tokens. In Firefox the fake answers at the network layer (WebDriver
+BiDi), so the pages and the background share it; the Firefox run signs in from the settings page,
+renews an expired token with three inbox tabs open (exactly one refresh), and checks the
+refused-refresh, change-of-scopes and sign-out paths. Live runs use a personal access token and
+never sign in (the sign-in URLs are failed at the network layer).
 
 ### CI
 

@@ -1,4 +1,5 @@
-// Unit tests for the API client, sign-in and credential logic, and URL helpers: `just unit`. No
+// Unit tests for the API client, sign-in and credential logic, URL helpers and the reading of a
+// thread's timeline: `just unit`. No
 // dependencies and no network.
 //
 // The TypeScript sources are imported as they are: Node strips the types. That only works for
@@ -7,6 +8,7 @@
 // (and why auth.ts imports its neighbours with the `.ts` extension).
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
+import { activityText, lastItem, TIMELINE_VARS, toActivity } from '../src/lib/activity.ts';
 import { ApiError, GitHub } from '../src/lib/api.ts';
 import {
   Auth,
@@ -1057,4 +1059,85 @@ test('avatarUrl() only lets GitHub avatar URLs through, and sets the size', () =
   ]) {
     assert.equal(avatarUrl(url, 40), undefined, String(url));
   }
+});
+
+// ---------------------------------------------------------------- activity (a thread's timeline)
+
+test('toActivity() says who did what last', () => {
+  const one = (item, merged) => toActivity({ nodes: [item] }, merged);
+  const at = '2026-11-30T10:00:00Z';
+  assert.deepEqual(one({ __typename: 'IssueComment', author: { login: 'alice' }, createdAt: at }), {
+    actor: 'alice',
+    verb: 'commented',
+    at,
+    text: undefined,
+  });
+  for (const [reviewState, verb] of [
+    ['APPROVED', 'approved'],
+    ['CHANGES_REQUESTED', 'requested changes'],
+    ['COMMENTED', 'commented'],
+    ['DISMISSED', 'reviewed'],
+  ]) {
+    assert.equal(one({ __typename: 'PullRequestReview', author: { login: 'carol' }, reviewState }).verb, verb);
+  }
+  for (const [type, verb] of [
+    ['ClosedEvent', 'closed'],
+    ['ReopenedEvent', 'reopened'],
+    ['MergedEvent', 'merged'],
+    ['HeadRefForcePushedEvent', 'force-pushed'],
+    ['ReviewRequestedEvent', 'requested a review'],
+    ['ReadyForReviewEvent', 'marked ready for review'],
+    ['AssignedEvent', 'assigned'],
+  ]) {
+    assert.deepEqual(one({ __typename: type, actor: { login: 'bob' }, createdAt: at }), {
+      actor: 'bob',
+      verb,
+      at,
+      text: undefined,
+    });
+  }
+  // Merging closes the pull request as well, and that close is the last item of its timeline.
+  assert.equal(one({ __typename: 'ClosedEvent', actor: { login: 'bob' } }, true).verb, 'merged');
+  assert.equal(one({ __typename: 'IssueComment', author: { login: 'bob' } }, true).verb, 'commented');
+});
+
+test('toActivity(): commits, missing accounts, empty and unknown timelines', () => {
+  const one = (item) => toActivity({ nodes: [item] });
+  const commit = (author) => ({
+    __typename: 'PullRequestCommit',
+    commit: { author, committedDate: '2026-11-30T10:00:00Z', messageHeadline: 'Fix the build' },
+  });
+  assert.deepEqual(one(commit({ user: { login: 'dave' }, name: 'Dave D' })), {
+    actor: 'dave',
+    verb: 'pushed',
+    at: '2026-11-30T10:00:00Z',
+    text: 'Fix the build',
+  });
+  assert.equal(one(commit({ user: null, name: 'Dave D' })).actor, 'Dave D', 'a commit by nobody on GitHub');
+  assert.equal(one(commit(null)).actor, undefined);
+  // A deleted account has no author; it reads as GitHub shows it.
+  const ghost = one({ __typename: 'IssueComment', author: null });
+  assert.equal(ghost.actor, undefined);
+  assert.equal(activityText(ghost), 'ghost commented');
+  assert.equal(activityText({ actor: 'alice', verb: 'approved' }), 'alice approved');
+  // What a review says: its body, else its first comment (a reply in a review thread has no body).
+  const review = { __typename: 'PullRequestReview', author: { login: 'carol' }, reviewState: 'COMMENTED' };
+  assert.equal(
+    one({ ...review, bodyText: 'Overall fine', comments: { nodes: [{ bodyText: 'nit' }] } }).text,
+    'Overall fine',
+  );
+  assert.equal(one({ ...review, bodyText: '', comments: { nodes: [{ bodyText: 'nit' }] } }).text, 'nit');
+  for (const timeline of [null, undefined, {}, { nodes: null }, { nodes: [] }, { nodes: [null] }]) {
+    assert.equal(toActivity(timeline), undefined);
+  }
+  assert.equal(one({ __typename: 'SomethingNewEvent', actor: { login: 'bob' } }), undefined);
+});
+
+test('lastItem() selects from the item types the query variables carry', () => {
+  const [, issueVar, prVar] = TIMELINE_VARS.match(/^(\$\w+):\[IssueTimelineItemsItemType!\],(\$\w+):\[PullRequest/);
+  assert.ok(lastItem(false).startsWith(`last:timelineItems(last:1,itemTypes:${issueVar})`));
+  assert.ok(lastItem(true).startsWith(`last:timelineItems(last:1,itemTypes:${prVar})`));
+  assert.ok(!lastItem(false).includes('PullRequestReview'), 'an issue has no reviews to select');
+  // What a comment says is only fetched when asked for (the peek), not for every row.
+  assert.ok(!lastItem(true).includes('bodyText') && lastItem(true, true).includes('bodyText'));
 });

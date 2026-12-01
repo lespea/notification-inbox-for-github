@@ -5,7 +5,9 @@
 //
 // Scenarios:
 //   default         12 threads in 3 repos (10 unread): issues, PRs and discussions in every state, a
-//                   release, a repo above the per-repo cap, and read threads.
+//                   release, a repo above the per-repo cap, and read threads. Issues and PRs have a
+//                   timeline (comments, reviews, pushes, state changes), one of them by a deleted
+//                   account.
 //   no-discussions  the same minus discussions, so no batch needs the Discussion GraphQL fragment
 //                   (an unused fragment makes GitHub reject the whole query).
 //
@@ -46,7 +48,32 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
   const nodes = {};
   const threads = [];
   let nextId = 1001;
-  const add = (full, ownerId, { type, number, title, state, reason = 'subscribed', ago, read = false }) => {
+  /**
+   * A timeline item as GraphQL returns it, from { type, by, ago, state, text }: `type` is its
+   * __typename, `by` a login (none: a deleted account), `state` a review's decision, `text` what a
+   * comment, a review's first comment or a commit's headline says.
+   */
+  const timelineItem = ({ type, by, ago, state = 'COMMENTED', text = '' }) => {
+    const who = by ? { login: by } : null;
+    const at = iso(ago);
+    if (type === 'PullRequestCommit') {
+      return {
+        __typename: type,
+        commit: { author: { user: who, name: by ?? null }, committedDate: at, messageHeadline: text },
+      };
+    }
+    if (type === 'IssueComment') return { __typename: type, author: who, createdAt: at, bodyText: text };
+    if (type === 'PullRequestReview') {
+      const comments = { nodes: text ? [{ bodyText: text }] : [] };
+      return { __typename: type, author: who, createdAt: at, reviewState: state, bodyText: '', comments };
+    }
+    return { __typename: type, actor: who, createdAt: at };
+  };
+  const add = (
+    full,
+    ownerId,
+    { type, number, title, state, reason = 'subscribed', ago, read = false, events = [] },
+  ) => {
     const r = repo(full, ownerId);
     const id = String(nextId++);
     const kind = { Issue: 'issues', PullRequest: 'pulls', Discussion: 'discussions' }[type];
@@ -65,10 +92,13 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     });
     const htmlKind = { issues: 'issues', pulls: 'pull', discussions: 'discussions' }[kind];
     const base = { url: `https://github.com/${full}/${htmlKind}/${number}`, author: { login: `user${number}` } };
+    // Oldest first, as given. `last` is what `last:timelineItems(last:1, …)` selects.
+    const last = { nodes: events.slice(-1).map(timelineItem) };
     if (type === 'Issue') {
       nodes[`${full}#${number}`] = {
         __typename: 'Issue',
         ...base,
+        last,
         state: state === 'open' ? 'OPEN' : 'CLOSED',
         stateReason: state === 'not_planned' ? 'NOT_PLANNED' : state === 'open' ? null : 'COMPLETED',
       };
@@ -76,6 +106,7 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
       nodes[`${full}#${number}`] = {
         __typename: 'PullRequest',
         ...base,
+        last,
         state: state === 'merged' ? 'MERGED' : state === 'closed' ? 'CLOSED' : 'OPEN',
         isDraft: state === 'draft',
       };
@@ -98,6 +129,14 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     state: 'open',
     reason: 'mention',
     ago: 5 * MIN,
+    events: [
+      {
+        type: 'IssueComment',
+        by: 'alice',
+        ago: 5 * MIN,
+        text: 'I can reproduce this on 2.3.1 with an empty config.toml.\n\nThe panic comes from the loader.',
+      },
+    ],
   });
   rocket({
     type: 'PullRequest',
@@ -106,8 +145,25 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     state: 'open',
     reason: 'review_requested',
     ago: 20 * MIN,
+    events: [
+      { type: 'IssueComment', by: 'bob', ago: 50 * MIN, text: 'Could you add a test?' },
+      { type: 'PullRequestCommit', by: 'user102', ago: 25 * MIN, text: 'Add a test for the retry budget' },
+      { type: 'PullRequestReview', by: 'carol', ago: 20 * MIN, state: 'APPROVED' },
+    ],
   });
-  rocket({ type: 'PullRequest', number: 99, title: 'Bump tokio to 1.48', state: 'merged', ago: 60 * MIN });
+  rocket({
+    type: 'PullRequest',
+    number: 99,
+    title: 'Bump tokio to 1.48',
+    state: 'merged',
+    ago: 60 * MIN,
+    // Merging closes the pull request too: its timeline ends with both.
+    events: [
+      { type: 'PullRequestReview', by: 'dave', ago: 70 * MIN, state: 'APPROVED' },
+      { type: 'MergedEvent', by: 'bob', ago: 60 * MIN },
+      { type: 'ClosedEvent', by: 'bob', ago: 60 * MIN },
+    ],
+  });
   rocket({
     type: 'PullRequest',
     number: 98,
@@ -115,8 +171,24 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     state: 'draft',
     reason: 'author',
     ago: 120 * MIN,
+    events: [
+      {
+        type: 'PullRequestReview',
+        by: 'carol',
+        ago: 120 * MIN,
+        state: 'CHANGES_REQUESTED',
+        text: 'This blocks the executor.',
+      },
+    ],
   });
-  rocket({ type: 'Issue', number: 90, title: 'Typo in the configuration docs', state: 'completed', ago: 180 * MIN });
+  rocket({
+    type: 'Issue',
+    number: 90,
+    title: 'Typo in the configuration docs',
+    state: 'completed',
+    ago: 180 * MIN,
+    events: [{ type: 'ClosedEvent', by: 'erin', ago: 180 * MIN }],
+  });
   rocket({
     type: 'PullRequest',
     number: 88,
@@ -124,6 +196,11 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     state: 'closed',
     reason: 'comment',
     ago: 300 * MIN,
+    events: [
+      { type: 'ClosedEvent', by: 'frank', ago: 400 * MIN },
+      // A deleted account: GraphQL returns no author.
+      { type: 'IssueComment', by: null, ago: 300 * MIN, text: 'Why was this closed?' },
+    ],
   });
   rocket({ type: 'Issue', number: 80, title: 'Plugin system', state: 'open', ago: 1440 * MIN, read: true });
   // acme/docs: discussions and a release.
@@ -152,6 +229,10 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     state: 'open',
     reason: 'team_mention',
     ago: 2880 * MIN,
+    events: [
+      { type: 'PullRequestCommit', by: 'user5', ago: 3000 * MIN, text: 'Use the MSVC linker' },
+      { type: 'ReviewRequestedEvent', by: 'user5', ago: 2880 * MIN },
+    ],
   });
   add('octo/tiny', 583231, {
     type: 'Issue',
@@ -190,7 +271,21 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
 
   function graphql(body) {
     const { query } = JSON.parse(body ?? '{}');
-    // Mirror GitHub's validation of fragments, which bit us once.
+    // Mirror GitHub's validation of variables: each one declared is used, and the other way round.
+    const head = query.match(/^query\(([^)]*)\)/)?.[0] ?? '';
+    const declaredVars = [...head.matchAll(/\$(\w+):/g)].map((m) => m[1]);
+    const usedVars = [...query.slice(head.length).matchAll(/\$(\w+)/g)].map((m) => m[1]);
+    for (const v of declaredVars) {
+      if (!usedVars.includes(v)) {
+        return json({ errors: [{ message: `Variable $${v} is declared by anonymous query but not used` }] });
+      }
+    }
+    for (const v of usedVars) {
+      if (!declaredVars.includes(v)) {
+        return json({ errors: [{ message: `Variable $${v} is used by anonymous query but not declared` }] });
+      }
+    }
+    // And of fragments, which bit us once.
     const defined = [...query.matchAll(/fragment (\w+) on/g)].map((m) => m[1]);
     for (const f of defined) {
       if (!new RegExp(`\\.\\.\\.${f}\\b`).test(query)) {

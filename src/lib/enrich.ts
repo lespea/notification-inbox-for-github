@@ -1,24 +1,40 @@
-// Fetches state (open/merged/closed/draft…), author and canonical URL for notifications.
-// Issues/PRs/discussions are batched into GraphQL queries; releases use REST.
+// Fetches state (open/merged/closed/draft…), author, canonical URL and latest activity for
+// notifications. Issues/PRs/discussions are batched into GraphQL queries; releases use REST.
+import { lastItem, TIMELINE_VARIABLES, TIMELINE_VARS, type Timeline, toActivity } from './activity';
 import { type GitHub, runPool } from './api';
 import type { SubjectInfo, Thread } from './types';
 import { githubUrl, type SubjectRef, subjectRef } from './urls';
 
 const CHUNK = 40;
 
-// GraphQL rejects the whole query if a fragment is defined but unused, so only the used ones are sent.
+// GraphQL rejects the whole query if a fragment is defined but unused, so only the used ones are
+// sent. The same goes for the variables IP's timelines use: declared only along with it.
 const FRAGMENT_IP = `
 fragment IP on IssueOrPullRequest {
   __typename
-  ... on Issue { state stateReason url author { login } }
-  ... on PullRequest { state isDraft url author { login } }
+  ... on Issue { state stateReason url author { login } ${lastItem(false)} }
+  ... on PullRequest { state isDraft url author { login } ${lastItem(true)} }
 }`;
 const FRAGMENT_D = `
 fragment D on Discussion { __typename url closed isAnswered author { login } }`;
 
 type Node =
-  | { __typename: 'Issue'; state: string; stateReason: string | null; url: string; author: { login: string } | null }
-  | { __typename: 'PullRequest'; state: string; isDraft: boolean; url: string; author: { login: string } | null }
+  | {
+      __typename: 'Issue';
+      state: string;
+      stateReason: string | null;
+      url: string;
+      author: { login: string } | null;
+      last?: Timeline | null;
+    }
+  | {
+      __typename: 'PullRequest';
+      state: string;
+      isDraft: boolean;
+      url: string;
+      author: { login: string } | null;
+      last?: Timeline | null;
+    }
   | {
       __typename: 'Discussion';
       closed: boolean;
@@ -36,12 +52,14 @@ function toInfo(node: Node | null | undefined): SubjectInfo {
       return {
         ...base,
         state: node.state === 'OPEN' ? 'open' : node.stateReason === 'NOT_PLANNED' ? 'not_planned' : 'completed',
+        latest: toActivity(node.last),
       };
     case 'PullRequest':
       return {
         ...base,
         state:
           node.state === 'MERGED' ? 'merged' : node.state === 'CLOSED' ? 'closed' : node.isDraft ? 'draft' : 'open',
+        latest: toActivity(node.last, node.state === 'MERGED'),
       };
     case 'Discussion':
       return { ...base, state: node.closed ? 'closed' : node.isAnswered ? 'answered' : 'open' };
@@ -86,7 +104,7 @@ export class Enricher {
       byRepo.get(k)?.list.push({ n, ref });
     }
     const slots: { n: Thread; r: string; a: string }[] = [];
-    let q = 'query{';
+    let q = '{';
     let ri = 0;
     for (const { ref, list } of byRepo.values()) {
       q += `r${ri}:repository(owner:${JSON.stringify(ref.owner)},name:${JSON.stringify(ref.name)}){`;
@@ -101,9 +119,14 @@ export class Enricher {
       ri++;
     }
     q += '}';
-    if (q.includes('...IP')) q += FRAGMENT_IP;
+    const timelines = q.includes('...IP');
+    q = (timelines ? `query(${TIMELINE_VARS})` : 'query') + q;
+    if (timelines) q += FRAGMENT_IP;
     if (q.includes('...D}')) q += FRAGMENT_D;
-    const res = await this.gh.graphql<Record<string, Record<string, Node | null> | null>>(q);
+    const res = await this.gh.graphql<Record<string, Record<string, Node | null> | null>>(
+      q,
+      timelines ? TIMELINE_VARIABLES : undefined,
+    );
     if (!res.data && res.errors?.length) throw new Error(`GraphQL: ${res.errors[0].message}`);
     for (const { n, r, a } of slots) this.cache[infoKey(n)] = toInfo(res.data?.[r]?.[a]);
   }

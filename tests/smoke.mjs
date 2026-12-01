@@ -216,6 +216,10 @@ if (exp) {
   step('merged PR shows the merged icon', !!rowByTitle('Bump tokio')?.querySelector('.text-merged'));
   step('open issue shows the open icon', !!rowByTitle('Crash on startup')?.querySelector('.text-open'));
   step('author from GraphQL shown', rowByTitle('Bump tokio')?.textContent.includes('user99'));
+  const latest = (title) => rowByTitle(title)?.querySelector('[data-latest]')?.textContent;
+  step('latest activity: who commented', latest('Crash on startup') === 'alice commented', latest('Crash on startup'));
+  step('...a review reads as what it decided', latest('Add retry') === 'carol approved', latest('Add retry'));
+  step('...the close that ends a merge reads as merged', latest('Bump tokio') === 'bob merged', latest('Bump tokio'));
   if (scenario === 'default') {
     step('answered discussion shows as answered', !!rowByTitle('Roadmap for 2027')?.querySelector('.text-open'));
   }
