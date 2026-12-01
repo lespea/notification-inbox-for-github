@@ -17,7 +17,7 @@ let replies = [];
 const realFetch = globalThis.fetch;
 
 const json = (body, status = 200, headers = {}) =>
-  new Response(status === 204 || status === 304 ? null : JSON.stringify(body), { status, headers });
+  new Response([204, 205, 304].includes(status) ? null : JSON.stringify(body), { status, headers });
 
 beforeEach(() => {
   calls = [];
@@ -124,4 +124,152 @@ test('errors carry the status and the API message', async () => {
     new GitHub(TOKEN).user(),
     (e) => e instanceof ApiError && e.status === 401 && e.message === 'GET /user: 401 Bad credentials',
   );
+});
+
+// ---------------------------------------------------------------- rate limits
+
+const NOW = Date.UTC(2026, 11, 1, 12, 0, 0);
+const rateLimited = (status, headers) =>
+  json({ message: 'You have exceeded a secondary rate limit.' }, status, headers);
+/** Run everything that is ready (promise callbacks, the fake fetch) without moving the mocked clock. */
+const settle = async () => {
+  for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+/** A client on a mocked clock, the seconds its onWait hook was called with, and a way to pass time. */
+function onMockedClock(t, options = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
+  const waits = [];
+  const gh = new GitHub(TOKEN, { ...options, onWait: (s) => waits.push(s) });
+  const advance = async (seconds) => {
+    t.mock.timers.tick(seconds * 1000);
+    await settle();
+  };
+  return { gh, waits, advance };
+}
+
+test('a rate-limited request pauses the whole client, then is retried', async (t) => {
+  const { gh, waits, advance } = onMockedClock(t);
+  replies.push(rateLimited(403, { 'Retry-After': '30' }), json(null, 204), json(null, 204));
+  const first = gh.markDone('1');
+  await settle();
+  assert.deepEqual(waits, [30]);
+  const second = gh.markDone('2'); // starts during the pause
+  await advance(29);
+  assert.equal(calls.length, 1, 'nothing is sent while paused');
+  await advance(1);
+  await Promise.all([first, second]);
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`).sort(), [
+    `DELETE ${API}/notifications/threads/1`,
+    `DELETE ${API}/notifications/threads/1`,
+    `DELETE ${API}/notifications/threads/2`,
+  ]);
+  assert.deepEqual(waits, [30], 'onWait is called once per pause');
+});
+
+test('requests rate-limited together share one pause and one onWait call', async (t) => {
+  const { gh, waits, advance } = onMockedClock(t);
+  const limited = () => rateLimited(429, { 'Retry-After': '5' });
+  replies.push(limited(), limited(), limited(), json(null, 205), json(null, 205), json(null, 205));
+  const all = Promise.all(['1', '2', '3'].map((id) => gh.markRead(id)));
+  await settle();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(waits, [5]);
+  await advance(5);
+  await all;
+  assert.equal(calls.length, 6);
+  assert.deepEqual(waits, [5]);
+});
+
+test('a rate-limited request is retried at most `retries` times', async (t) => {
+  const { gh, waits, advance } = onMockedClock(t, { retries: 2 });
+  replies.push(...[1, 2, 3].map(() => rateLimited(429, { 'Retry-After': '2' })));
+  const failed = assert.rejects(
+    gh.markDone('1'),
+    (e) =>
+      e instanceof ApiError &&
+      e.status === 429 &&
+      /rate limited by GitHub; the limit resets at .+ \(in 2 s\)/.test(e.message),
+  );
+  await settle();
+  await advance(2);
+  await advance(2);
+  await failed;
+  assert.equal(calls.length, 3);
+  assert.deepEqual(waits, [2, 2], 'each new pause is announced');
+});
+
+test('retries: 0 fails a rate-limited request straight away', async (t) => {
+  const { gh, waits } = onMockedClock(t, { retries: 0 });
+  replies.push(rateLimited(429, { 'Retry-After': '1' }));
+  await assert.rejects(gh.markDone('1'), (e) => e instanceof ApiError && e.status === 429);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(waits, []);
+});
+
+test('an exhausted primary limit that resets soon is waited out', async (t) => {
+  const { gh, waits, advance } = onMockedClock(t);
+  const reset = String(NOW / 1000 + 10);
+  replies.push(
+    rateLimited(403, { 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': reset }),
+    json({ login: 'octocat' }),
+  );
+  const user = gh.user();
+  await settle();
+  assert.deepEqual(waits, [11], 'until the reset, plus a second of slack');
+  await advance(10);
+  assert.equal(calls.length, 1);
+  await advance(1);
+  assert.equal((await user).login, 'octocat');
+});
+
+test('a limit that resets beyond the cap fails with the reset time instead of waiting', async (t) => {
+  const { gh, waits } = onMockedClock(t);
+  const reset = String(NOW / 1000 + 34 * 60 + 30);
+  replies.push(rateLimited(403, { 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': reset }));
+  await assert.rejects(
+    gh.user(),
+    (e) =>
+      e instanceof ApiError &&
+      e.status === 403 &&
+      /^GET \/user: 403 rate limited by GitHub; the limit resets at .+ \(in 35 min\)$/.test(e.message),
+  );
+  assert.equal(calls.length, 1);
+  assert.deepEqual(waits, []);
+});
+
+test('rate-limit waits: an HTTP-date Retry-After, and a minute when GitHub gives no hint', async (t) => {
+  const { gh, waits, advance } = onMockedClock(t);
+  replies.push(
+    rateLimited(429, { 'Retry-After': new Date(NOW + 20_000).toUTCString() }),
+    // Requests remain, so the (always present) reset time says nothing about this limit.
+    rateLimited(429, { 'X-RateLimit-Remaining': '4000', 'X-RateLimit-Reset': String(NOW / 1000 + 3000) }),
+    json({ login: 'octocat' }),
+  );
+  const user = gh.user();
+  await settle();
+  assert.deepEqual(waits, [20]);
+  await advance(20);
+  assert.deepEqual(waits, [20, 60]);
+  await advance(60);
+  assert.equal((await user).login, 'octocat');
+});
+
+test('an ordinary 403 is not treated as a rate limit', async (t) => {
+  const { gh, waits } = onMockedClock(t);
+  replies.push(json({ message: 'Resource not accessible' }, 403, { 'X-RateLimit-Remaining': '4999' }));
+  await assert.rejects(
+    gh.user(),
+    (e) => e instanceof ApiError && e.message === 'GET /user: 403 Resource not accessible',
+  );
+  assert.equal(calls.length, 1);
+  assert.deepEqual(waits, []);
+});
+
+test('new GitHub(token) retries rate limits by default', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
+  replies.push(rateLimited(429, { 'Retry-After': '3' }), json({ login: 'octocat' }));
+  const user = new GitHub(TOKEN).user();
+  await settle();
+  t.mock.timers.tick(3000);
+  assert.equal((await user).login, 'octocat');
 });

@@ -39,44 +39,132 @@ export interface GraphQLResponse<T = unknown> {
   errors?: { message: string }[];
 }
 
+export interface GitHubOptions {
+  /** How often a rate-limited request is retried after waiting out the limit. Default 3; 0 = never. */
+  retries?: number;
+  /** Called once each time a new rate-limit pause begins, with its length in seconds. */
+  onWait?: (seconds: number) => void;
+}
+
+/** The longest rate-limit wait (seconds) that is sat out; a longer one fails the request instead. */
+const MAX_WAIT = 90;
+/** GitHub's advice when a rate-limited response doesn't say when to come back: wait a minute. */
+const DEFAULT_WAIT = 60;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Seconds to wait if `res` is a rate-limit response (primary or secondary), else null. Follows
+ * https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api:
+ * Retry-After if present; else the reset time if the primary limit is used up; else a minute.
+ */
+function rateLimitWait(res: Response, now: number): number | null {
+  const retryAfter = res.headers.get('Retry-After')?.trim() || null;
+  const exhausted = res.headers.get('X-RateLimit-Remaining') === '0';
+  if (res.status !== 429 && !(res.status === 403 && (retryAfter || exhausted))) return null;
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds)) return Math.max(1, seconds);
+    const date = Date.parse(retryAfter); // the header may also be an HTTP date
+    if (!Number.isNaN(date)) return Math.max(1, (date - now) / 1000);
+  }
+  // Every response carries X-RateLimit-Reset; it only says when to retry if nothing is left.
+  const reset = Number(res.headers.get('X-RateLimit-Reset'));
+  if (exhausted && reset > 0) return Math.max(1, reset - now / 1000 + 1);
+  return DEFAULT_WAIT;
+}
+
+/** "at 2:05 PM (in 35 min)" for a wait in seconds from `now`. */
+function resetText(seconds: number, now: number): string {
+  const at = new Date(now + seconds * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return `at ${at} (in ${seconds < 90 ? `${Math.ceil(seconds)} s` : `${Math.ceil(seconds / 60)} min`})`;
+}
+
 export class GitHub {
   readonly #token: string;
+  readonly #retries: number;
+  readonly #onWait: ((seconds: number) => void) | undefined;
+  /** Rate-limit pause: no request of this client is sent before this time (epoch ms). */
+  #pausedUntil = 0;
 
-  constructor(token: string) {
+  constructor(token: string, options: GitHubOptions = {}) {
     this.#token = token;
+    this.#retries = Math.max(0, options.retries ?? 3);
+    this.#onWait = options.onWait;
   }
 
-  /** `path` is an API path ("/user") or a full https://api.github.com URL; anything else throws. */
+  /** Hold every request of this client for `seconds`, unless a pause already lasts that long. */
+  #pause(seconds: number) {
+    const now = Date.now();
+    const until = now + seconds * 1000;
+    if (until <= this.#pausedUntil) return;
+    const isNew = this.#pausedUntil <= now;
+    this.#pausedUntil = until;
+    if (!isNew) return; // an extended pause was already announced
+    try {
+      this.#onWait?.(Math.ceil(seconds));
+    } catch (e) {
+      console.warn(e);
+    }
+  }
+
+  async #whilePaused() {
+    for (let ms = this.#pausedUntil - Date.now(); ms > 0; ms = this.#pausedUntil - Date.now()) await sleep(ms);
+  }
+
+  /**
+   * `path` is an API path ("/user") or a full https://api.github.com URL; anything else throws.
+   *
+   * Rate limits (429, or 403 with Retry-After or no requests remaining): if GitHub asks for a wait
+   * of at most MAX_WAIT seconds, every request of this client pauses that long and this one is
+   * retried, up to `retries` times. Otherwise it fails with an ApiError saying when the limit resets.
+   */
   async req(method: string, path: string, body?: unknown): Promise<Response> {
     const url = apiUrl(path);
     const what = `${method} ${url.pathname}${url.search}`;
-    const res = await fetch(url.href, {
-      method,
-      cache: 'no-store',
-      // GitHub 301s renamed repos to another api.github.com URL, so redirects are followed. Should
-      // one ever point elsewhere, fetch drops Authorization on the cross-origin hop (Fetch
-      // standard) and the response is refused below.
-      redirect: 'follow',
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${this.#token}`,
-        'X-GitHub-Api-Version': '2022-11-28',
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    // Where the response came from after redirects (empty for synthetic responses in tests).
-    if (res.url && new URL(res.url).origin !== API) {
-      throw new ApiError(0, `${what}: redirected away from api.github.com`);
+    for (let attempt = 0; ; attempt++) {
+      await this.#whilePaused();
+      const res = await fetch(url.href, {
+        method,
+        cache: 'no-store',
+        // GitHub 301s renamed repos to another api.github.com URL, so redirects are followed. Should
+        // one ever point elsewhere, fetch drops Authorization on the cross-origin hop (Fetch
+        // standard) and the response is refused below.
+        redirect: 'follow',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${this.#token}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      // Where the response came from after redirects (empty for synthetic responses in tests).
+      if (res.url && new URL(res.url).origin !== API) {
+        throw new ApiError(0, `${what}: redirected away from api.github.com`);
+      }
+      const now = Date.now();
+      const wait = rateLimitWait(res, now);
+      if (wait !== null) {
+        if (attempt >= this.#retries || wait > MAX_WAIT) {
+          throw new ApiError(
+            res.status,
+            `${what}: ${res.status} rate limited by GitHub; the limit resets ${resetText(wait, now)}`,
+          );
+        }
+        res.body?.cancel().catch(() => {});
+        this.#pause(wait);
+        continue;
+      }
+      if (!res.ok) {
+        let msg = res.statusText;
+        try {
+          msg = ((await res.json()) as { message?: string }).message || msg;
+        } catch {}
+        throw new ApiError(res.status, `${what}: ${res.status} ${msg}`);
+      }
+      return res;
     }
-    if (!res.ok) {
-      let msg = res.statusText;
-      try {
-        msg = ((await res.json()) as { message?: string }).message || msg;
-      } catch {}
-      throw new ApiError(res.status, `${what}: ${res.status} ${msg}`);
-    }
-    return res;
   }
 
   async user(): Promise<{ login: string; scopes: string[] }> {
@@ -149,8 +237,14 @@ export class GitHub {
   }
 }
 
-/** Run fn over items with limited concurrency; resolves to the items whose fn threw. */
-export async function runPool<T>(items: T[], fn: (item: T) => Promise<unknown>, concurrency = 8): Promise<T[]> {
+/**
+ * Run fn over items with limited concurrency; resolves to the items whose fn threw.
+ *
+ * The default is what bulk actions (mark read / done / unsubscribe) use. GitHub's secondary rate
+ * limits count a mutating request as 5 points of 900 per minute and penalise bursts of concurrent
+ * requests, so it is kept low; the actions are optimistic, so nobody waits on them.
+ */
+export async function runPool<T>(items: T[], fn: (item: T) => Promise<unknown>, concurrency = 4): Promise<T[]> {
   const failed: T[] = [];
   let i = 0;
   const worker = async () => {
