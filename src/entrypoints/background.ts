@@ -5,7 +5,16 @@ import { getSettings, inboxUrl, openSettingsTab, setSettings } from '../lib/sett
 
 const ALARM = 'poll';
 
-type Message = { type: 'open-inbox'; newTab?: boolean } | { type: 'badge'; count: number } | { type: 'poll' };
+type Message =
+  | { type: 'open-inbox'; newTab?: boolean; replace?: boolean }
+  | { type: 'badge'; count: number }
+  | { type: 'poll' };
+
+/**
+ * `loadReplace` is Firefox-only (the load replaces the tab's current history entry instead of
+ * adding one) and is missing from the Chrome-derived wxt/browser types.
+ */
+type UpdateProperties = Browser.tabs.UpdateProperties & { loadReplace?: boolean };
 
 function setBadge(count: number | '!' | '') {
   const text = count === '' || count === 0 ? '' : typeof count === 'number' && count > 99 ? '99+' : String(count);
@@ -91,11 +100,17 @@ export default defineBackground(() => {
     // type is only what it should look like, and every field is checked before use.
     const msg = raw as Message | null | undefined;
     switch (msg?.type) {
-      case 'open-inbox': // from the github.com content script
+      // from the github.com content script
+      case 'open-inbox': {
         if (msg.newTab === true || sender.tab?.id == null) {
           return browser.tabs.create({ url: inboxUrl(), active: true, openerTabId: sender.tab?.id });
         }
-        return browser.tabs.update(sender.tab.id, { url: inboxUrl() });
+        const props: UpdateProperties = { url: inboxUrl() };
+        // The tab is on github.com/notifications itself: take over that history entry, so Back
+        // goes to the page before it instead of landing on the redirect again.
+        if (msg.replace === true) props.loadReplace = true;
+        return browser.tabs.update(sender.tab.id, props);
+      }
       case 'badge': // from the inbox page after it changes things; never from a content script
         if (fromOwnPage(sender) && isBadgeCount(msg.count)) setBadge(msg.count);
         return;

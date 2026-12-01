@@ -439,6 +439,29 @@ for (let i = 0; i < 50 && !url.startsWith(BASE); i++) {
 }
 step('clicking a /notifications link on github.com opens the inbox', url === `${BASE}/inbox.html`, url);
 
+// When the tab is on /notifications itself (direct load, Turbo, history) the inbox replaces that
+// history entry, so Back returns to the page before it instead of landing on the redirect again.
+// Signed out, github.com/notifications is a server redirect to the login page, so get there the
+// way Turbo does: pushState, then the popstate the content script listens for.
+const waitForUrl = async (ok) => {
+  let u = '';
+  for (let i = 0; i < 50; i++) {
+    await wait(200);
+    u = await urlOf();
+    if (ok(u)) break;
+  }
+  return u;
+};
+await navigate('https://github.com/');
+await evaluate(
+  `(history.pushState({}, '', '/notifications'), window.dispatchEvent(new PopStateEvent('popstate')), true)`,
+);
+url = await waitForUrl((u) => u.startsWith(BASE));
+step('being on /notifications opens the inbox', url === `${BASE}/inbox.html`, url);
+await send('browsingContext.traverseHistory', { context: ctx, delta: -1 });
+url = await waitForUrl((u) => !u.startsWith(BASE));
+step('Back from there skips the replaced /notifications entry', url === 'https://github.com/', url);
+
 await navigate('https://github.com/?native=1');
 await evaluate(
   `(() => { const a = document.createElement('a'); a.href = '/notifications'; a.id = 'ghni-test'; a.textContent = 'n'; document.body.prepend(a); return true; })()`,

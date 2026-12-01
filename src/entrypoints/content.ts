@@ -17,15 +17,20 @@ export default defineContentScript({
     const isNative = () => sessionStorage.getItem(NATIVE_KEY) === '1';
     const isInbox = (url: URL) =>
       url.origin === location.origin && url.pathname.replace(/\/+$/, '') === '/notifications';
-    const go = (newTab = false) => browser.runtime.sendMessage({ type: 'open-inbox', newTab });
+    // replace: the inbox takes over the tab's current history entry (see checkHere).
+    const go = (opts: { newTab?: boolean; replace?: boolean } = {}) =>
+      browser.runtime.sendMessage({ type: 'open-inbox', ...opts });
 
     const { takeover } = await browser.storage.local.get({ takeover: true });
     if (!takeover) return;
 
+    // The tab is already on /notifications (direct load, or Turbo / history got there). Replace
+    // that history entry: left in place, Back from the inbox would land on it and redirect again.
+    // Not for the handlers below, where the current page is one the user should be able to go back to.
     const checkHere = () => {
       if (!isNative() && isInbox(new URL(location.href))) {
         window.stop();
-        go();
+        go({ replace: true });
       }
     };
     checkHere();
@@ -45,7 +50,7 @@ export default defineContentScript({
         if (!isInbox(url)) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        go(e.ctrlKey || e.metaKey || e.shiftKey);
+        go({ newTab: e.ctrlKey || e.metaKey || e.shiftKey });
       },
       true,
     );
