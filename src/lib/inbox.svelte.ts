@@ -3,9 +3,11 @@ import { tick } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { browser } from 'wxt/browser';
 import { ApiError, GitHub, runPool } from './api';
+import { accessKey, accountKey, activeCredential } from './auth';
 import { Enricher, infoKey } from './enrich';
 import { fetchInbox } from './fetch-inbox';
 import { recorder } from './recorder';
+import { tokenSource } from './session';
 import {
   addOpened,
   addRestored,
@@ -91,7 +93,8 @@ class Inbox {
   nav = $derived(this.groups.flatMap((g) => this.shown(g).map((n) => n.id)));
   /** Every id matching the filters, including collapsed / beyond-cap rows. */
   visibleIds = $derived(this.groups.flatMap((g) => g.items.map((n) => n.id)));
-  hasToken = $derived(this.settings.token !== '');
+  /** There is a credential: a sign-in (even one that has to be renewed by signing in again) or a pasted token. */
+  hasToken = $derived(activeCredential(this.settings) !== null);
 
   #matches(n: Thread): boolean {
     if (this.reasons.size && !this.reasons.has(n.reason)) return false;
@@ -162,7 +165,7 @@ class Inbox {
 
   #pollTimer: ReturnType<typeof setInterval> | undefined;
   /**
-   * Bumped when the token, workflow or "show read" changes. A fetch started under an older epoch
+   * Bumped when the account, workflow or "show read" changes. A fetch started under an older epoch
    * answers settings that no longer apply, so what it brings back (list or error) is discarded.
    */
   #epoch = 0;
@@ -172,12 +175,28 @@ class Inbox {
   applySettings(s: Settings, first = false) {
     const prev = this.settings;
     this.settings = s;
-    const tokenChanged = first || s.token !== prev.token;
-    if (tokenChanged || s.showRead !== prev.showRead || s.workflow !== prev.workflow) {
+    // What matters is whose notifications these are, not the token string: a sign-in's access token
+    // is renewed every few hours, and the list must not be thrown away each time.
+    const cred = activeCredential(s);
+    const account = accountKey(cred);
+    const before = activeCredential(prev);
+    const tokenChanged = first || account !== accountKey(before);
+    // The same account signed in again (other scopes, or after its sign-in lapsed), or its sign-in
+    // has just lapsed: load again, which shows or clears the notice, and fetch state icons afresh.
+    const accessChanged = !tokenChanged && accessKey(cred) !== accessKey(before);
+    if (tokenChanged || accessChanged || s.showRead !== prev.showRead || s.workflow !== prev.workflow) {
       this.#epoch++;
+      if (accessChanged && this.#gh) {
+        this.info = {};
+        this.#enricher = new Enricher(this.#gh, this.info);
+      }
       if (tokenChanged) {
-        this.#gh = s.token
-          ? new GitHub(s.token, { onWait: (secs) => this.toast(`GitHub rate limit reached; continuing in ${secs} s`) })
+        // The client asks for the token before each request (so it follows renewals) and is tied
+        // to this account: once another one is in use, its requests fail instead of going out.
+        this.#gh = cred
+          ? new GitHub(tokenSource({ account }), {
+              onWait: (secs) => this.toast(`GitHub rate limit reached; continuing in ${secs} s`),
+            })
           : null;
         this.info = {};
         this.#enricher = this.#gh ? new Enricher(this.#gh, this.info) : null;
@@ -187,7 +206,7 @@ class Inbox {
         this.selected.clear();
         this.notice = this.#gh
           ? null
-          : { text: 'No GitHub token configured. ', settingsLink: 'Open settings', after: ' to add one.' };
+          : { text: 'Not connected to GitHub. ', settingsLink: 'Open settings', after: ' to sign in.' };
         if (!this.#gh) this.status = ''; // nothing will load
       }
       this.load(true); // queued behind a load already in flight, whose result is now stale
@@ -302,7 +321,10 @@ class Inbox {
       console.error(e);
       const err = e as { status?: number; message?: string };
       if (err.status === 401) {
-        this.notice = { text: 'GitHub rejected the token (401). ', settingsLink: 'Check settings', after: '.' };
+        this.notice =
+          activeCredential(this.settings)?.kind === 'oauth'
+            ? { text: 'Your GitHub sign-in has expired or was revoked. ', settingsLink: 'Sign in again', after: '.' }
+            : { text: 'GitHub rejected the token (401). ', settingsLink: 'Check settings', after: '.' };
       } else {
         this.toast(`Refresh failed: ${err.message}`, 'error');
       }
@@ -380,6 +402,7 @@ class Inbox {
 
   #pushBadge() {
     if (!this.doneMode && this.settings.showRead && this.truncated) return; // count would be wrong
+    if (this.settings.oauth?.invalid) return; // the badge says "!" (sign in again); leave it
     browser.runtime.sendMessage({ type: 'badge', count: this.unreadCount }).catch(() => {});
   }
 

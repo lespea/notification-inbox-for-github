@@ -1,6 +1,7 @@
 import { type Browser, browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { GitHub } from '../lib/api';
+import { getCredential, tokenSource } from '../lib/session';
 import { getSettings, inboxUrl, openSettingsTab, setSettings } from '../lib/settings';
 
 const ALARM = 'poll';
@@ -31,21 +32,32 @@ async function ensureAlarm(reset = false) {
   }
 }
 
+/**
+ * The badge count, with the same credential logic as the inbox (a pasted token, or a sign-in whose
+ * access token is renewed when due). A sign-in is renewed here once it would expire before the
+ * next poll or so, which keeps it alive in a browser that stays open with no inbox tab; the inbox
+ * and settings pages renew it themselves as well, since this page may not be running.
+ */
 async function poll() {
-  const { token } = await getSettings();
-  if (!token) return setBadge('');
+  if (!(await getCredential())) return setBadge('');
   try {
+    const { pollMinutes } = await getSettings();
+    const source = tokenSource({ earlyMs: (Math.max(1, pollMinutes) + 2) * 60_000 });
     // No waiting out rate limits here: this is a suspendable event page, and the next alarm retries.
-    setBadge(await new GitHub(token, { retries: 0 }).unreadCount());
+    setBadge(await new GitHub(source, { retries: 0 }).unreadCount());
   } catch (e) {
     console.warn('poll failed', e);
+    // Rejected token, or a sign-in GitHub no longer renews: the user has to act (settings).
     if ((e as { status?: number }).status === 401) setBadge('!');
   }
 }
 
-/** Dev builds: give an empty profile the token from $DEV_GITHUB_TOKEN (fnox TEST_PAT via `just dev`). */
+/**
+ * Dev builds: give an empty profile the token from $DEV_GITHUB_TOKEN (fnox TEST_PAT via `just dev`).
+ * Always a personal access token, and not while a sign-in is stored.
+ */
 async function seedDevToken() {
-  if (__DEV_GITHUB_TOKEN__ && !(await getSettings()).token) await setSettings({ token: __DEV_GITHUB_TOKEN__ });
+  if (__DEV_GITHUB_TOKEN__ && !(await getCredential())) await setSettings({ token: __DEV_GITHUB_TOKEN__ });
 }
 
 /**
@@ -76,20 +88,23 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(async ({ reason }) => {
     ensureAlarm(true);
     await seeded;
-    // First install: settings to add a token, or straight to the inbox if there already is one
+    // First install: settings to sign in, or straight to the inbox if there already is a credential
     // (kept storage, or a dev profile with a seeded token).
-    if (reason === 'install') await ((await getSettings()).token ? openInbox() : openSettingsTab());
+    if (reason === 'install') await ((await getCredential()) ? openInbox() : openSettingsTab());
   });
   browser.runtime.onStartup.addListener(() => ensureAlarm(true));
 
+  // The promise is returned: while a listener's promise is pending Firefox puts off suspending
+  // this page (once), which matters when the poll is renewing the sign-in.
   browser.alarms.onAlarm.addListener((a) => {
-    if (a.name === ALARM) poll();
+    if (a.name === ALARM) return poll();
   });
 
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.pollMinutes) ensureAlarm(true);
-    if (changes.token) poll();
+    // Signed in or out, a token saved or removed, or the sign-in was renewed or has lapsed.
+    if (changes.token || changes.oauth) poll();
   });
 
   browser.action.onClicked.addListener(() => openInbox());

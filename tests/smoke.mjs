@@ -54,10 +54,13 @@ else delete globalThis.indexedDB;
 
 const mutations = [];
 const badges = [];
+/** The Authorization header of every API request, in order. */
+const apiAuth = [];
 /** Set by a test to delay or replace API responses: async (method, url, opts) => Response | undefined. */
 let intercept = null;
 globalThis.fetch = async (url, opts = {}) => {
   const method = opts.method ?? 'GET';
+  if (String(url).startsWith('https://api.github.com/')) apiAuth.push(opts.headers?.Authorization ?? '');
   const read = method === 'GET' || String(url).endsWith('/graphql');
   if (!read)
     mutations.push(`${method} ${String(url).replace('https://api.github.com', '')}${opts.body ? ` ${opts.body}` : ''}`);
@@ -800,7 +803,7 @@ if (fake) {
   await idle();
   step(
     'token removed during a load: the list stays empty, with the notice',
-    before > 0 && rows().length === 0 && text().includes('No GitHub token configured'),
+    before > 0 && rows().length === 0 && text().includes('Not connected to GitHub'),
     `${before} -> ${rows().length} rows`,
   );
   step('...and the header is not left "Loading…"', !$('header').textContent.includes('Loading'));
@@ -820,6 +823,114 @@ if (fake) {
   await storage.set({ token });
   step('token switched back: notifications return', await until(() => rows().length > 0));
   intercept = null;
+}
+
+// Signed in with GitHub instead of a pasted token: an expiring access token that is renewed (with
+// a single-use refresh token) when it runs out, without the list starting over.
+if (fake) {
+  const text = () => document.body.textContent;
+  const idle = async () => {
+    await until(() => !$('.animate-spin'));
+    await wait(50);
+  };
+  // A finished sign-in, as the settings page stores it (the sign-in itself is tested in Firefox).
+  const login = (path, form) =>
+    JSON.parse(fake.handle('POST', `https://github.com${path}`, new URLSearchParams(form).toString()).body);
+  const device = login('/login/device/code', { client_id: 'smoke', scope: 'notifications repo offline_access' });
+  fake.auth.approve(device.user_code);
+  const tokens = login('/login/oauth/access_token', {
+    client_id: 'smoke',
+    device_code: device.device_code,
+    grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+  });
+  const at = Date.now();
+  const oauth = {
+    login: 'octocat',
+    scopes: ['notifications', 'repo'],
+    accessToken: tokens.access_token,
+    obtainedAt: at,
+    expiresAt: at + tokens.expires_in * 1000,
+    refreshToken: tokens.refresh_token,
+    refreshExpiresAt: at + tokens.refresh_token_expires_in * 1000,
+  };
+  const bearer = () => `Bearer ${store.oauth?.accessToken}`;
+  await idle();
+  await storage.set({ token: '', oauth });
+  await until(() => rows().length > 0 && apiAuth.at(-1) === bearer());
+  await idle();
+  step(
+    'signed in with GitHub: the inbox loads with the access token',
+    rows().length > 0 && apiAuth.at(-1) === `Bearer ${tokens.access_token}`,
+  );
+
+  // GitHub ended the access token early (8 hours passed while the machine slept, say): the 401
+  // renews it, and the request goes again with the new one.
+  for (let i = rows().length; i > 0; i--) await press('k');
+  await press('x');
+  const keep = { row: rows()[0], count: rows().length };
+  const sent = apiAuth.length;
+  let refreshes = fake.auth.refreshes;
+  fake.auth.expireAccessTokens();
+  await refresh();
+  await idle();
+  step(
+    'access token rejected (401): renewed once, the request retried with the new token',
+    fake.auth.refreshes === refreshes + 1 &&
+      store.oauth.accessToken !== tokens.access_token &&
+      store.oauth.refreshToken !== tokens.refresh_token &&
+      apiAuth.slice(sent).includes(bearer()),
+    `${fake.auth.refreshes - refreshes} refresh(es)`,
+  );
+  step(
+    '...and the list is not reset: same rows, selection kept',
+    rows()[0] === keep.row && rows().length === keep.count && keep.row.hasAttribute('data-selected'),
+  );
+  await press('Escape');
+
+  // Close to expiry by the local clock: renewed before the request goes out, not after a 401.
+  refreshes = fake.auth.refreshes;
+  const before = store.oauth.accessToken;
+  await storage.set({ oauth: { ...store.oauth, expiresAt: Date.now() - 1 } });
+  await wait(50);
+  const from = apiAuth.length;
+  await refresh();
+  await idle();
+  step(
+    'access token about to expire: renewed first, the old one never sent again',
+    fake.auth.refreshes === refreshes + 1 &&
+      store.oauth.accessToken !== before &&
+      !apiAuth.slice(from).includes(`Bearer ${before}`) &&
+      rows()[0] === keep.row,
+  );
+
+  // The refresh token is refused (revoked on GitHub, or six months unused): sign in again.
+  const pushed = badges.length;
+  fake.auth.revoke();
+  await refresh();
+  await idle();
+  step(
+    'refresh token rejected: the "sign in again" notice',
+    text().includes('Your GitHub sign-in has expired or was revoked') &&
+      !!$$('button').find((b) => b.textContent.trim() === 'Sign in again'),
+  );
+  step(
+    '...the sign-in is marked invalid and its tokens are gone',
+    store.oauth.invalid === true && store.oauth.accessToken === '' && store.oauth.refreshToken === null,
+  );
+  step('...and no count overwrites the "!" badge', badges.length === pushed);
+  refreshes = fake.auth.refreshes;
+  await refresh();
+  step('...with no further refresh attempts', fake.auth.refreshes === refreshes);
+
+  // Signed out: no credential left; a pasted token brings the list back.
+  await storage.set({ oauth: null });
+  await idle();
+  step('signed out: the not-connected notice', rows().length === 0 && text().includes('Not connected to GitHub'));
+  await storage.set({ token });
+  step(
+    'a personal access token works again after that',
+    (await until(() => rows().length > 0)) && apiAuth.at(-1) === `Bearer ${token}`,
+  );
 }
 
 console.log('\nintercepted (not sent):');
