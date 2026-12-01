@@ -8,7 +8,9 @@
 // network intercept fails every non-GET request to api.github.com except GraphQL queries, and an
 // in-page fetch guard records them instead of sending. The guard is verified before anything that could mutate is pressed.
 // --fixtures[=scenario]: every API request (pages and background) is answered at the network layer by
-// the fake GitHub in tests/fake-github.mjs, and the checks are exact. No token needed (CI).
+// the fake GitHub in tests/fake-github.mjs, and the checks are exact. No token needed (CI). The fake
+// also answers the two sign-in URLs, so these runs sign in with GitHub from the settings page too.
+// Live runs never sign in: requests to the sign-in URLs are failed at the network layer.
 //
 // Usage: [GITHUB_TOKEN=…] node tests/firefox.mjs [--fixtures[=no-discussions]] [--dark] [--read] [--keep]
 //        FIREFOX=/path/to/firefox overrides the binary (default: firefox-developer-edition).
@@ -38,6 +40,8 @@ const keep = process.argv.includes('--keep');
 const workflow = process.argv.includes('--read') ? 'read' : 'done';
 
 const manifest = JSON.parse(readFileSync(join(OUT, 'manifest.json'), 'utf8'));
+// The OAuth app's client ID, from the one place it is defined: the fake answers others with a 404.
+const CLIENT_ID = /CLIENT_ID = '([^']+)'/.exec(readFileSync(join(ROOT, 'src/lib/oauth.ts'), 'utf8'))[1];
 const EXT_ID = manifest.browser_specific_settings.gecko.id;
 const UUID = '0b5e7a3c-1d2f-4e6a-9b8c-7d6e5f4a3b2c'; // fixed so moz-extension:// URLs are known
 const BASE = `moz-extension://${UUID}`;
@@ -133,17 +137,27 @@ await send('session.new', { capabilities: {} });
 const { extension } = await send('webExtension.install', { extensionData: { type: 'path', path: OUT } });
 step('extension installs as a temporary add-on', extension === EXT_ID, extension);
 
-// Network level, for every API request (pages and background):
-//  - live: let reads through, fail anything that could change data;
+// Network level, for every API request (pages and background) and the two sign-in URLs on
+// github.com (exactly those: the redirect tests below load real github.com pages):
+//  - live: let API reads through, fail anything that could change data, and every sign-in request;
 //  - fixtures: answer everything from the fake GitHub (one shared state), so nothing reaches GitHub.
-const netFake = fixtures ? createFakeGitHub({ now: fakeNow, scenario }) : null;
+// Sign-in polls every second here (GitHub: 5 s).
+const netFake = fixtures ? createFakeGitHub({ now: fakeNow, scenario, clientId: CLIENT_ID, interval: 1 }) : null;
+const LOGIN_URLS = ['https://github.com/login/device/code', 'https://github.com/login/oauth/access_token'];
 const blocked = [];
+/** The Authorization header of every API request, in order (fixtures). */
+const apiAuth = [];
+/** Milliseconds the fake takes to answer a token refresh (a test sets it to make contexts overlap). */
+let refreshDelay = 0;
 await send('session.subscribe', { events: ['network.beforeRequestSent'] });
 // Request bodies (GraphQL queries) are only readable through a data collector.
 if (netFake) await send('network.addDataCollector', { dataTypes: ['request'], maxEncodedDataSize: 1_000_000 });
 await send('network.addIntercept', {
   phases: ['beforeRequestSent'],
-  urlPatterns: [{ type: 'pattern', protocol: 'https', hostname: 'api.github.com' }],
+  urlPatterns: [
+    { type: 'pattern', protocol: 'https', hostname: 'api.github.com' },
+    ...LOGIN_URLS.map((pattern) => ({ type: 'string', pattern })),
+  ],
 });
 const requestBody = async (id) => {
   const { bytes } = await send('network.getData', { dataType: 'request', request: id });
@@ -154,7 +168,11 @@ handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
   if (netFake) {
     // A body-less PATCH/DELETE has no request data to collect.
     const body = request.method === 'GET' ? null : await requestBody(request.request).catch(() => null);
+    if (request.url.startsWith('https://api.github.com/')) {
+      apiAuth.push(request.headers.find((h) => h.name.toLowerCase() === 'authorization')?.value.value ?? '');
+    }
     const r = netFake.handle(request.method, request.url, body, request.headers);
+    if (refreshDelay && /grant_type=refresh_token/.test(body ?? '')) await wait(refreshDelay);
     await send('network.provideResponse', {
       request: request.request,
       statusCode: r.status,
@@ -164,7 +182,9 @@ handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
     });
     return;
   }
-  const safe = request.method === 'GET' || (request.method === 'POST' && request.url.endsWith('/graphql'));
+  const safe =
+    request.url.startsWith('https://api.github.com/') &&
+    (request.method === 'GET' || (request.method === 'POST' && request.url.endsWith('/graphql')));
   if (safe) await send('network.continueRequest', { request: request.request });
   else {
     blocked.push(`${request.method} ${request.url}`);
@@ -256,13 +276,16 @@ if (fixtures) {
 }
 const historySection = `document.querySelector('[data-history-settings]')`;
 step(
-  'options page: history section right after the token section, on by default, says what is stored where',
+  'options page: history section right after the account and token sections, on by default, says what is stored where',
   await until(
     `(() => {
       const sec = ${historySection};
       const box = sec?.querySelector('input[type=checkbox]');
       const days = sec?.querySelector('input[type=number]');
-      return !!sec && sec.previousElementSibling?.querySelector('h2')?.textContent === 'GitHub token' &&
+      const pat = sec?.previousElementSibling;
+      return !!sec && pat?.matches('details[data-pat]') &&
+        pat.previousElementSibling?.matches('[data-sign-in]') &&
+        pat.previousElementSibling.querySelector('h2')?.textContent === 'GitHub account' &&
         box.checked && days.value === '365' &&
         /private repositories/.test(sec.textContent) && /never sent anywhere/.test(sec.textContent) &&
         /Nothing stored/.test(sec.textContent);
@@ -794,9 +817,243 @@ if (fixtures) {
   step('history off: nothing is recorded', (await historyRecords()).length === 0);
 }
 
+// ---------------------------------------------------------------- Sign in with GitHub (fixtures)
+
+// The OAuth device flow from the settings page, against the fake's login URLs, then the inbox on
+// that sign-in: renewal with several tabs open, a refused refresh token, a change of scopes and
+// sign out. Fixtures only: a live run never starts a real sign-in (the login URLs fail there).
+if (netFake) {
+  const stored = async (name) =>
+    JSON.parse(
+      await evaluate(
+        `browser.storage.local.get(${JSON.stringify(name)}).then((r) => JSON.stringify(r[${JSON.stringify(name)}] ?? null))`,
+      ),
+    );
+  const textOf = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)})?.textContent.trim() ?? ''`);
+  /** Whether any token of the stored sign-in appears anywhere in the page. */
+  const tokenInPage = async () => {
+    const o = await stored('oauth');
+    const tokens = [o?.accessToken, o?.refreshToken].filter(Boolean);
+    return evaluate(
+      `(() => { const html = document.documentElement.outerHTML; return ${JSON.stringify(tokens)}.some((t) => html.includes(t)); })()`,
+    );
+  };
+  const waitFor = async (fn, ms = 20_000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await wait(200)) if (await fn()) return true;
+    return false;
+  };
+
+  // Signed out, no pasted token either.
+  await evaluate(`browser.storage.local.remove(['token', 'oauth']).then(() => true)`);
+  await goExt('options.html');
+
+  // The CSP lets extension pages reach the two login URLs (the fake answers 404 to a client ID
+  // it doesn't know) and nothing else on github.com. A blocked request never leaves the browser.
+  const probe = JSON.parse(
+    await evaluate(`(async () => {
+      const out = {};
+      for (const [name, url, method] of [
+        ['device code', 'https://github.com/login/device/code', 'POST'],
+        ['access token', 'https://github.com/login/oauth/access_token', 'POST'],
+        ['authorize', 'https://github.com/login/oauth/authorize', 'GET'],
+        ['login', 'https://github.com/login', 'GET'],
+        ['device page', 'https://github.com/login/device', 'GET'],
+        ['notifications', 'https://github.com/notifications', 'GET'],
+      ]) {
+        try {
+          const body = method === 'POST' ? 'client_id=csp-probe' : undefined;
+          out[name] = (await fetch(url, { method, body, credentials: 'omit', headers: { Accept: 'application/json' } })).status;
+        } catch (e) {
+          out[name] = e.name;
+        }
+      }
+      return JSON.stringify(out);
+    })()`),
+  );
+  step(
+    'CSP: extension pages reach the two login URLs and no other github.com path',
+    probe['device code'] === 404 &&
+      probe['access token'] === 404 &&
+      ['authorize', 'login', 'device page', 'notifications'].every((k) => probe[k] === 'TypeError'),
+    JSON.stringify(probe),
+  );
+
+  await until(`document.body.textContent.includes('Sign in with GitHub')`, 5000);
+  step(
+    'signed out: "Sign in with GitHub" first, the token form folded away under Advanced',
+    await evaluate(`(() => {
+      const signIn = document.querySelector('[data-sign-in]');
+      const pat = document.querySelector('details[data-pat]');
+      return !!signIn && !!pat && !pat.open && !!(signIn.compareDocumentPosition(pat) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && !document.querySelector('[data-want-repo]').checked;
+    })()`),
+  );
+  console.log(`  screenshot: ${await screenshot('options-signed-out')}`);
+
+  const started = netFake.auth.requests.length;
+  netFake.auth.slowDown(1);
+  await clickButton('Sign in with GitHub');
+  step('Sign in shows a code', await until(`!!document.querySelector('[data-user-code]')`, 10_000));
+  const device = netFake.auth.devices.at(-1);
+  step(
+    '...the one GitHub issued, for the notifications scope only',
+    (await textOf('[data-user-code]')) === device.userCode && device.scopes.join(' ') === 'notifications',
+    `${device.scopes.join(' ')}`,
+  );
+  step(
+    '...with Copy, and github.com/login/device to open in a new tab',
+    await evaluate(`(() => {
+      const box = document.querySelector('[data-device-flow]');
+      const a = [...box.querySelectorAll('a')].find((x) => x.textContent.includes('github.com/login/device'));
+      return a?.href === 'https://github.com/login/device' && a.target === '_blank'
+        && [...box.querySelectorAll('button')].some((b) => b.textContent.includes('Copy'));
+    })()`),
+  );
+  console.log(`  screenshot: ${await screenshot('options-code')}`);
+  await wait(2000); // the first poll: slow_down
+  netFake.auth.approve(device.userCode);
+  step(
+    'approved on GitHub: signed in, and the account checked',
+    await until(
+      `document.querySelector('[data-login]')?.textContent === 'octocat' && document.body.textContent.includes('Authenticated as octocat (scopes: notifications)')`,
+      20_000,
+    ),
+  );
+  const polls = netFake.auth.requests.slice(started);
+  step(
+    '...after polling until approved, slower once told to',
+    polls[0] === 'code' && polls.filter((r) => r === 'poll').length === 2,
+    polls.join(' '),
+  );
+  const signedIn = await stored('oauth');
+  step(
+    '...an expiring token pair is stored, and no token is anywhere in the page',
+    /^gho_/.test(signedIn?.accessToken) &&
+      /^ghr_/.test(signedIn?.refreshToken) &&
+      signedIn.expiresAt > Date.now() + 7 * 3_600_000 &&
+      !(await tokenInPage()),
+  );
+  console.log(`  screenshot: ${await screenshot('options-signed-in')}`);
+
+  // The inbox on the sign-in, in three tabs at once.
+  await goExt('inbox.html');
+  step(
+    'inbox loads with the OAuth access token',
+    (await until(`document.querySelectorAll('[data-row]').length > 0`)) &&
+      apiAuth.at(-1) === `Bearer ${signedIn.accessToken}`,
+  );
+  for (let i = 0; i < 2; i++) {
+    await evaluate(
+      `browser.tabs.create({ url: ${JSON.stringify(`${BASE}/inbox.html`)}, active: false }).then(() => true)`,
+    );
+  }
+  let tabs = [];
+  await waitFor(async () => {
+    tabs = (await allContexts()).filter((c) => c.url.startsWith(`${BASE}/inbox.html`)).map((c) => c.context);
+    return tabs.length === 3;
+  });
+  const rowsIn = (t) => evaluateIn(t, `document.querySelectorAll('[data-row]').length`);
+  step(
+    '(three inbox tabs, each listing notifications)',
+    tabs.length === 3 && (await waitFor(async () => (await Promise.all(tabs.map(rowsIn))).every((n) => n > 0))),
+  );
+
+  // Expired by GitHub and by the local clock while all three tabs and the background run: every
+  // one of them wants to renew, and the refresh token is single-use.
+  const refreshesBefore = netFake.auth.refreshes;
+  refreshDelay = 1000; // a slow answer, so the contexts overlap
+  netFake.auth.expireAccessTokens();
+  await evaluate(
+    `browser.storage.local.get('oauth').then(({ oauth }) => browser.storage.local.set({ oauth: { ...oauth, expiresAt: Date.now() - 1000 } })).then(() => true)`,
+  );
+  const reload = `(window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true })), true)`;
+  await Promise.all(tabs.map((t) => evaluateIn(t, reload)));
+  await waitFor(async () => netFake.auth.refreshes > refreshesBefore);
+  await wait(3000);
+  refreshDelay = 0;
+  const renewed = await stored('oauth');
+  step(
+    'access token expired with three tabs and the background open: exactly one refresh',
+    netFake.auth.refreshes === refreshesBefore + 1 && renewed.accessToken !== signedIn.accessToken,
+    `${netFake.auth.refreshes - refreshesBefore} refresh(es)`,
+  );
+  await Promise.all(tabs.map((t) => evaluateIn(t, reload)));
+  await wait(1500);
+  const notices = await Promise.all(
+    tabs.map((t) => evaluateIn(t, `document.body.textContent.includes('Sign in again')`)),
+  );
+  step(
+    '...every tab keeps working with the new token',
+    (await Promise.all(tabs.map(rowsIn))).every((n) => n > 0) &&
+      !notices.some(Boolean) &&
+      apiAuth.at(-1) === `Bearer ${renewed.accessToken}`,
+  );
+
+  // GitHub refuses the refresh token (the app was revoked, or six months unused).
+  netFake.auth.revoke();
+  await evaluate(reload);
+  const sayAgain = `document.body.textContent.includes('Your GitHub sign-in has expired or was revoked') && [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Sign in again')`;
+  step(
+    'refresh token rejected: "Sign in again" in every tab',
+    await waitFor(async () => (await Promise.all(tabs.map((t) => evaluateIn(t, sayAgain)))).every(Boolean)),
+  );
+  step(
+    '...and the toolbar badge shows "!"',
+    await until(`browser.action.getBadgeText({}).then((t) => t === '!')`, 10_000),
+  );
+  console.log(`  screenshot: ${await screenshot('inbox-sign-in-again')}`);
+  for (const t of tabs) if (t !== ctx) await send('browsingContext.close', { context: t });
+
+  // Sign in again from the settings page, this time with repo: the same account, other scopes.
+  await goExt('options.html');
+  step('settings say the sign-in has to be renewed', await until(`!!document.querySelector('[data-reauth]')`, 5000));
+  await evaluate(`(document.querySelector('[data-want-repo]').click(), true)`);
+  await clickButton('Sign in with GitHub');
+  await until(`!!document.querySelector('[data-user-code]')`, 10_000);
+  const upgrade = netFake.auth.devices.at(-1);
+  step('ticking the repo option asks for notifications and repo', upgrade.scopes.join(' ') === 'notifications repo');
+  netFake.auth.approve(upgrade.userCode);
+  step(
+    '...signed in again with both scopes',
+    await until(
+      `document.querySelector('[data-scopes]')?.textContent === 'notifications, repo' && !document.querySelector('[data-reauth]')`,
+      20_000,
+    ),
+  );
+
+  // Change access, then cancel: the current sign-in stays.
+  const kept = await stored('oauth');
+  await clickButton('Change access…');
+  await clickButton('Sign in again with GitHub');
+  await until(`!!document.querySelector('[data-user-code]')`, 10_000);
+  await clickButton('Cancel');
+  const requestsAfterCancel = netFake.auth.requests.length;
+  await wait(2500);
+  step(
+    'changing access and cancelling keeps the sign-in, and polling stops',
+    (await stored('oauth'))?.accessToken === kept.accessToken &&
+      (await evaluate(
+        `!document.querySelector('[data-user-code]') && document.querySelector('[data-login]')?.textContent === 'octocat'`,
+      )) &&
+      netFake.auth.requests.length === requestsAfterCancel,
+  );
+
+  await clickButton('Sign out');
+  step(
+    'Sign out deletes the tokens and says how to revoke the access on GitHub',
+    (await until(`!!document.querySelector('[data-signed-out]')`, 5000)) &&
+      (await stored('oauth')) === null &&
+      (await evaluate(
+        `[...document.querySelectorAll('[data-signed-out] a')].some((a) => a.href === ${JSON.stringify(`https://github.com/settings/connections/applications/${CLIENT_ID}`)})`,
+      )),
+  );
+  step('...and the badge clears', await until(`browser.action.getBadgeText({}).then((t) => t === '')`, 10_000));
+}
+
 // Fixtures: nothing below needs the token, and the settings page embedded in about:addons (last
 // step) makes its GET /user from a browser the BiDi intercept doesn't cover, so with a token set
-// that one request would go to the real api.github.com. Drop the token while still on an
+// that one request would go to the real api.github.com (and with a sign-in, a refresh could go to
+// the real github.com). The sign-in was signed out above; drop the token too while still on an
 // extension page.
 if (fixtures) await evaluate(`browser.storage.local.remove('token').then(() => true)`);
 

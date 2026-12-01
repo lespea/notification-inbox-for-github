@@ -46,17 +46,19 @@ function relativePaths(): Plugin {
 
 /**
  * Content-Security-Policy for the extension's own pages (inbox, options, background). The code
- * only ever sends the token to api.github.com (src/lib/api.ts); this makes the browser enforce it
- * too: no connection to any other host, images only from the extension and GitHub's avatar host,
- * scripts and styles only from the extension's own files (so no inline `style="…"` attributes:
- * set styles through classes or the CSSOM).
+ * only ever sends the token to api.github.com (src/lib/api.ts), and signing in with GitHub talks
+ * to two login URLs on github.com (src/lib/oauth.ts); this makes the browser enforce both: no
+ * connection to any other host or to any other github.com path, images only from the extension
+ * and GitHub's avatar host, scripts and styles only from the extension's own files (so no inline
+ * `style="…"` attributes: set styles through classes or the CSSOM).
  */
 const EXTENSION_PAGES_CSP = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self'",
   "img-src 'self' https://avatars.githubusercontent.com",
-  'connect-src https://api.github.com',
+  // A source with a path that doesn't end in "/" matches that exact path only.
+  'connect-src https://api.github.com https://github.com/login/device/code https://github.com/login/oauth/access_token',
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ');

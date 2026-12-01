@@ -2,7 +2,9 @@
   import { onMount } from 'svelte';
   import { browser } from 'wxt/browser';
   import HistorySettings from '../../components/HistorySettings.svelte';
+  import SignIn from '../../components/SignIn.svelte';
   import { GitHub } from '../../lib/api';
+  import { savePat } from '../../lib/session';
   import { DEFAULTS, getSettings, inboxUrl, type Settings, setSettings } from '../../lib/settings';
 
   const ORIGINS = ['https://api.github.com/*', 'https://github.com/*'];
@@ -18,9 +20,12 @@
   let tokenStatus = $state<{ text: string; ok?: boolean }>({ text: '' });
   let savedMsg = $state('');
   let hasPerms = $state(true);
+  /** The personal access token section is folded away unless a token is saved. */
+  let patOpen = $state(false);
 
   async function checkPerms() {
     hasPerms = await browser.permissions.contains({ origins: ORIGINS });
+    return hasPerms;
   }
 
   async function grant() {
@@ -72,7 +77,7 @@
   async function saveToken() {
     const token = tokenInput.trim();
     if (token) {
-      await setSettings({ token });
+      await savePat(token); // also signs out of a GitHub sign-in: one credential at a time
       s.token = token;
       tokenInput = '';
     } else {
@@ -85,7 +90,7 @@
 
   async function removeToken() {
     testSeq++;
-    await setSettings({ token: '' });
+    await savePat('');
     s.token = '';
     tokenInput = '';
     tokenStatus = { text: '' };
@@ -104,8 +109,17 @@
     if (Number.isFinite(v) && v >= Number(el.min) && v <= Number(el.max)) save({ [key]: v });
   }
 
+  /** Signing in removed the saved token. */
+  async function signedIn() {
+    testSeq++;
+    s.token = (await getSettings()).token;
+    tokenInput = '';
+    tokenStatus = { text: '' };
+  }
+
   onMount(async () => {
     s = await getSettings();
+    patOpen = s.token !== '';
     checkPerms();
     if (s.token) testToken(s.token);
   });
@@ -124,11 +138,14 @@
     </section>
   {/if}
 
-  <section class="mb-4 rounded-lg border border-line p-4">
-    <h2 class="mb-2 text-base font-semibold">GitHub token</h2>
-    <p class="mb-3">
-      The notifications API needs a <strong>classic</strong> personal access token (fine-grained tokens can't read
-      notifications). The <code>notifications</code> scope is all the inbox needs.
+  <SignIn {hasPerms} {checkPerms} {grant} hasPat={s.token !== ''} onSignedIn={signedIn} />
+
+  <details class="mb-4 rounded-lg border border-line p-4" bind:open={patOpen} data-pat>
+    <summary class="cursor-pointer text-base font-semibold">Advanced: use a personal access token instead</summary>
+    <p class="mt-3 mb-3">
+      For when signing in isn't an option, such as an organization that won't approve the extension's OAuth app. Saving
+      a token here replaces a GitHub sign-in. The notifications API needs a <strong>classic</strong> personal access
+      token (fine-grained tokens can't read notifications). The <code>notifications</code> scope is all the inbox needs.
       <a href={TOKEN_URL} target="_blank" rel="noopener">Create one →</a>
     </p>
     <div class="mb-3 rounded-md border border-line bg-subtle p-3 text-[0.875rem]">
@@ -170,7 +187,7 @@
       {tokenStatus.text}
     </p>
     <p class="text-xs text-muted">Stored only in this browser profile's extension storage and sent only to api.github.com.</p>
-  </section>
+  </details>
 
   <HistorySettings />
 
