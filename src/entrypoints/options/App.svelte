@@ -5,8 +5,11 @@
   import { DEFAULTS, getSettings, inboxUrl, type Settings, setSettings } from '../../lib/settings';
 
   const ORIGINS = ['https://api.github.com/*', 'https://github.com/*'];
-  const TOKEN_URL =
-    'https://github.com/settings/tokens/new?scopes=notifications,repo&description=Notification%20Inbox%20(Firefox)';
+  const TOKEN_BASE = 'https://github.com/settings/tokens/new?description=Notification%20Inbox%20(Firefox)';
+  /** Everything the inbox needs. */
+  const TOKEN_URL = `${TOKEN_BASE}&scopes=notifications`;
+  /** Opt-in: classic `repo` is full read/write on every private repository, used here only to read state. */
+  const TOKEN_URL_REPO = `${TOKEN_BASE}&scopes=notifications,repo`;
 
   let s = $state<Settings>({ ...DEFAULTS });
   let tokenInput = $state('');
@@ -92,10 +95,23 @@
     <h2 class="mb-2 text-base font-semibold">GitHub token</h2>
     <p class="mb-3">
       The notifications API needs a <strong>classic</strong> personal access token (fine-grained tokens can't read
-      notifications). Give it the <code>notifications</code> scope, plus <code>repo</code> if you want open/merged/closed
-      state for private repos.
+      notifications). The <code>notifications</code> scope is all the inbox needs.
       <a href={TOKEN_URL} target="_blank" rel="noopener">Create one →</a>
     </p>
+    <div class="mb-3 rounded-md border border-line bg-subtle p-3 text-[0.875rem]">
+      <p class="mb-1 font-semibold">Optional: state icons for private repositories</p>
+      <p class="mb-1">
+        With <code>notifications</code> alone, notifications from private repositories are listed but without their
+        open/merged/closed icon and author. Reading those needs the <code>repo</code> scope.
+      </p>
+      <p class="mb-1">
+        <strong>Warning:</strong> <code>repo</code> gives the token full read <em>and write</em> access to every private
+        repository you can reach (code, issues, pull requests, settings), and the token is stored unencrypted in this
+        browser profile. The extension only uses it to read issue and pull request state. Leave it out unless you want
+        those icons.
+      </p>
+      <a href={TOKEN_URL_REPO} target="_blank" rel="noopener">Create a token with <code>notifications</code> + <code>repo</code> →</a>
+    </div>
     <div class="flex gap-2">
       <input
         bind:value={tokenInput}

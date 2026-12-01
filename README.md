@@ -28,9 +28,16 @@ A replacement for `github.com/notifications` built on the GitHub API:
 
 ## Setup
 
-1. Create a **classic** token with `notifications` (+ `repo` for private-repo state):
-   <https://github.com/settings/tokens/new?scopes=notifications,repo&description=Notification%20Inbox>.
+1. Create a **classic** token with only the `notifications` scope:
+   <https://github.com/settings/tokens/new?scopes=notifications&description=Notification%20Inbox>.
    Fine-grained tokens can't use the notifications API.
+
+   Optional: with `notifications` alone, notifications from private repositories are listed without
+   their open/merged/closed icon and author. Showing those needs the `repo` scope as well
+   ([token with `notifications` + `repo`](https://github.com/settings/tokens/new?scopes=notifications,repo&description=Notification%20Inbox)).
+   Be aware that classic `repo` grants full read **and write** access to every private repository
+   you can reach, and the token is stored unencrypted in the browser profile. The extension only
+   uses it to read issue and pull request state, so leave it out unless you want those icons.
 2. Paste it in the extension's settings page. It opens automatically on first install; later, use
    **Settings** in the inbox or the add-on's **Preferences** tab in `about:addons`.
 3. Open the inbox with the toolbar button, or any `github.com/notifications` link. When a token is
