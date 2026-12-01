@@ -60,17 +60,71 @@ export function openSettingsTab() {
 /** thread id -> ms timestamp when opened from the inbox. */
 export type OpenedMap = Record<string, number>;
 
-const OPENED_KEY = 'opened';
+/**
+ * Each opened thread has its own storage key, `opened:<thread id>` -> timestamp. Several inbox tabs
+ * are routine, and with one key per thread they add and forget threads without rewriting (and
+ * clobbering) a shared map, and hear of each other's changes key by key through storage.onChanged.
+ */
+const OPENED_PREFIX = 'opened:';
+/** Older versions kept the whole map under this one key; loadOpened() converts it. */
+const LEGACY_OPENED_KEY = 'opened';
 /** Forget opened threads after this long even if never marked done here (e.g. done on github.com). */
 export const OPENED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-export async function getOpened(): Promise<OpenedMap> {
-  const { [OPENED_KEY]: v } = await browser.storage.local.get(OPENED_KEY);
-  const map = (v ?? {}) as OpenedMap;
-  const cutoff = Date.now() - OPENED_TTL_MS;
-  return Object.fromEntries(Object.entries(map).filter(([, t]) => t > cutoff));
+const openedKey = (id: string) => OPENED_PREFIX + id;
+const isFresh = (at: unknown): at is number => typeof at === 'number' && at > Date.now() - OPENED_TTL_MS;
+
+/**
+ * The opened threads. Also tidies storage: expired entries are deleted, and a legacy map is split
+ * into per-thread keys (never replacing a newer per-thread entry) and then removed.
+ */
+export async function loadOpened(): Promise<OpenedMap> {
+  const all = await browser.storage.local.get(null);
+  const map: OpenedMap = {};
+  const remove = new Set<string>();
+  for (const [key, at] of Object.entries(all)) {
+    if (!key.startsWith(OPENED_PREFIX)) continue;
+    if (isFresh(at)) map[key.slice(OPENED_PREFIX.length)] = at;
+    else remove.add(key);
+  }
+  if (LEGACY_OPENED_KEY in all) {
+    const legacy: unknown = all[LEGACY_OPENED_KEY];
+    const migrated: Record<string, number> = {};
+    for (const [id, at] of Object.entries(legacy && typeof legacy === 'object' ? legacy : {})) {
+      if (!isFresh(at) || at <= (map[id] ?? 0)) continue;
+      map[id] = at;
+      migrated[openedKey(id)] = at;
+      remove.delete(openedKey(id));
+    }
+    if (Object.keys(migrated).length) await browser.storage.local.set(migrated);
+    remove.add(LEGACY_OPENED_KEY);
+  }
+  if (remove.size) await browser.storage.local.remove([...remove]);
+  return map;
 }
 
-export function setOpened(map: OpenedMap): Promise<void> {
-  return browser.storage.local.set({ [OPENED_KEY]: map });
+/** Remember a thread as opened. Writes only its own key. */
+export function addOpened(id: string, at: number): Promise<void> {
+  return browser.storage.local.set({ [openedKey(id)]: at });
+}
+
+/** Forget opened threads. Removes only their own keys. */
+export function removeOpened(ids: string[]): Promise<void> {
+  return browser.storage.local.remove(ids.map(openedKey));
+}
+
+/** An opened thread changed in storage: `at` is its new timestamp, or undefined if it was forgotten. */
+export interface OpenedChange {
+  id: string;
+  at?: number;
+}
+
+/** The opened-thread changes in a storage.onChanged event (empty if it has none). */
+export function openedChanges(changes: Record<string, { newValue?: unknown }>): OpenedChange[] {
+  return Object.entries(changes)
+    .filter(([key]) => key.startsWith(OPENED_PREFIX))
+    .map(([key, { newValue }]) => ({
+      id: key.slice(OPENED_PREFIX.length),
+      at: typeof newValue === 'number' ? newValue : undefined,
+    }));
 }

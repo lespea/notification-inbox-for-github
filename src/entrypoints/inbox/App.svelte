@@ -8,7 +8,7 @@
   import HelpDialog from '../../components/HelpDialog.svelte';
   import RepoGroup from '../../components/RepoGroup.svelte';
   import { inbox } from '../../lib/inbox.svelte';
-  import { getSettings, openSettingsTab, type Settings, setSettings } from '../../lib/settings';
+  import { getSettings, openedChanges, openSettingsTab, type Settings, setSettings } from '../../lib/settings';
 
   let help: HelpDialog;
   let filterEl: HTMLInputElement;
@@ -81,8 +81,11 @@
   onMount(() => {
     inbox.init();
 
-    const onStorage = async (changes: Record<string, unknown>, area: string) => {
+    const onStorage = async (changes: Record<string, { newValue?: unknown }>, area: string) => {
       if (area !== 'local') return;
+      // Threads opened or marked done in another inbox tab.
+      const opened = openedChanges(changes);
+      if (opened.length) inbox.syncOpened(opened);
       if (Object.keys(changes).some((k) => k in inbox.settings)) inbox.applySettings(await getSettings());
     };
     browser.storage.onChanged.addListener(onStorage);

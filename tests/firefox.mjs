@@ -185,11 +185,12 @@ assert.ok(ctx, `${entry} did not open on install`);
 
 const urlOf = async () => (await send('browsingContext.getTree', { root: ctx })).contexts[0].url;
 const navigate = (url) => send('browsingContext.navigate', { context: ctx, url, wait: 'complete' });
-const evaluate = async (expression) => {
-  const r = await send('script.evaluate', { target: { context: ctx }, expression, awaitPromise: true });
+const evaluateIn = async (context, expression) => {
+  const r = await send('script.evaluate', { target: { context }, expression, awaitPromise: true });
   if (r.type === 'exception') throw new Error(`${expression}\n→ ${r.exceptionDetails.text}`);
   return r.result.value;
 };
+const evaluate = (expression) => evaluateIn(ctx, expression);
 /** Navigate within the extension origin (allowed, unlike BiDi navigation to moz-extension://). */
 const goExt = async (page) => {
   await evaluate(`(location.href = ${JSON.stringify(page)}, true)`);
@@ -318,9 +319,22 @@ await wait(300);
 
 // ---------------------------------------------------------------- inbox
 
+// Done workflow, fixtures: a read thread that was opened from the inbox under the old storage layout
+// (one `opened` map; the settings seed above wrote an empty one). The inbox converts the map when it
+// loads, and lists the thread only because of that entry.
+const legacyOpened =
+  netFake && workflow === 'done' ? netFake.threads.find((t) => t.subject.title === 'Support ARM64') : null;
+if (legacyOpened) await evaluate(`browser.storage.local.set({ opened: { ${legacyOpened.id}: Date.now() } })`);
+const openedKeys = async () =>
+  JSON.parse(
+    await evaluate(
+      `browser.storage.local.get(null).then((all) => JSON.stringify(Object.keys(all).filter((k) => k.startsWith('opened')).sort()))`,
+    ),
+  );
+
 await goExt('inbox.html');
 // In-page guard (second layer): record mutating API calls instead of sending them.
-await evaluate(`(() => {
+const mutationGuard = `(() => {
   const real = window.fetch.bind(window);
   window.__mutations = [];
   window.fetch = (url, opts = {}) => {
@@ -330,7 +344,8 @@ await evaluate(`(() => {
     return Promise.resolve(new Response(null, { status: 205 }));
   };
   return true;
-})()`);
+})()`;
+await evaluate(mutationGuard);
 await evaluate(`fetch('https://api.github.com/guard-check', { method: 'PATCH' })`);
 step('mutation guard active before interacting', await evaluate(`window.__mutations.includes('PATCH /guard-check')`));
 
@@ -349,7 +364,11 @@ const stats = await evaluate(`JSON.stringify({
 })`);
 const s = JSON.parse(stats);
 if (fixtures) {
-  const exp = expectedView(createFakeGitHub({ now: fakeNow, scenario }).threads, { cap: REPO_CAP, workflow });
+  // The opened thread is read but listed: for the expected view, as if it were unread.
+  const listed = createFakeGitHub({ now: fakeNow, scenario }).threads.map((t) =>
+    t.id === legacyOpened?.id ? { ...t, unread: true } : t,
+  );
+  const exp = expectedView(listed, { cap: REPO_CAP, workflow });
   step(
     `fixtures (${scenario}): exact repos, rows and count`,
     s.repos === exp.repos && s.rows === exp.rows && s.title === `(${exp.count}) Notifications`,
@@ -363,6 +382,17 @@ if (fixtures) {
   );
 } else {
   step('inbox shows notifications', s.rows > 0, `${s.repos} repos, ${s.rows} rows, ${s.unread} unread`);
+}
+{
+  const keys = await openedKeys();
+  const want = legacyOpened ? [`opened:${legacyOpened.id}`] : [];
+  step('legacy opened map converted to per-thread keys', keys.join() === want.join(), keys.join(' ') || 'none');
+}
+if (legacyOpened) {
+  step(
+    'thread from the legacy map is listed, as read',
+    await evaluate(`!!document.querySelector('[data-row="${legacyOpened.id}"]:not([data-unread])')`),
+  );
 }
 step('octicons render', s.icons >= s.rows);
 step('tailwind theme applied', s.bodyBg !== 'rgba(0, 0, 0, 0)', s.bodyBg);
@@ -422,6 +452,56 @@ if (doneId) {
       `!document.querySelector('[data-row="${doneId}"]') && window.__mutations.includes('DELETE /notifications/threads/${doneId}')`,
     ),
   );
+}
+
+// Two inbox tabs at once (routine: the github.com redirect turns whatever tab you are in into one).
+if (legacyOpened) {
+  await evaluate(
+    `browser.tabs.create({ url: ${JSON.stringify(`${BASE}/inbox.html`)}, active: false }).then(() => true)`,
+  );
+  let tab2 = null;
+  for (let i = 0; i < 50 && !tab2; i++, await wait(200)) {
+    tab2 =
+      (await allContexts()).find((c) => c.context !== ctx && c.url.startsWith(`${BASE}/inbox.html`))?.context ?? null;
+  }
+  assert.ok(tab2, 'second inbox tab did not open');
+  const in2 = (expression) => evaluateIn(tab2, expression);
+  for (let i = 0; i < 75 && !(await in2(`document.querySelectorAll('[data-row]').length > 0`)); i++) await wait(200);
+  await in2(mutationGuard);
+
+  // What a Ctrl-click on a row's title does (the browser opens the link itself), minus the new tab.
+  const openRow = (id) => `(() => {
+    addEventListener('click', (e) => e.preventDefault(), { capture: true, once: true });
+    document.querySelector('[data-row="${id}"] a').dispatchEvent(new MouseEvent('click', { ctrlKey: true, bubbles: true, cancelable: true }));
+    return true;
+  })()`;
+  const isRead = (id) => `!!document.querySelector('[data-row="${id}"]:not([data-unread])')`;
+  const [x, y] = JSON.parse(
+    await evaluate(
+      `JSON.stringify([...document.querySelectorAll('[data-row][data-unread]')].map((r) => r.dataset.row))`,
+    ),
+  );
+  await evaluate(openRow(x));
+  await wait(300);
+  await in2(openRow(y));
+  await wait(300);
+  const keys = await openedKeys();
+  step(
+    'two tabs each open a thread: both are remembered',
+    [x, y, legacyOpened.id].every((id) => keys.includes(`opened:${id}`)) && keys.length === 3,
+    keys.join(' '),
+  );
+  step(
+    'a thread opened in one tab shows as read in the other',
+    (await until(isRead(y), 5000)) && (await in2(isRead(x))),
+  );
+  await in2(`(document.querySelector('[data-row="${x}"] button[title^="Done"]').click(), true)`);
+  step(
+    'a thread marked done in one tab leaves the other',
+    await until(`!document.querySelector('[data-row="${x}"]')`, 5000),
+  );
+  step('...and is forgotten', !(await openedKeys()).includes(`opened:${x}`));
+  await send('browsingContext.close', { context: tab2 });
 }
 const recorded = JSON.parse(await evaluate(`JSON.stringify(window.__mutations)`));
 

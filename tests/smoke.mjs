@@ -24,6 +24,21 @@ const showRead = process.argv.includes('--show-read');
 const workflow = showRead || process.argv.includes('--read') ? 'read' : 'done';
 const store = { token, workflow, showRead, repoCap: 3 };
 
+// Done workflow, fixtures: threads opened from the inbox, as earlier versions and tabs left them.
+const DAY = 24 * 60 * 60 * 1000;
+const t0 = Date.now();
+const byTitle = (title) => fake.threads.find((t) => t.subject.title === title);
+const seed = fake &&
+  workflow === 'done' && { legacyRead: byTitle('Support ARM64'), both: byTitle('Fix the build on Windows') };
+if (seed) {
+  // The old layout, one map: a read thread (so it is listed only because of this entry), a thread
+  // that has a newer per-thread entry below, and an expired one.
+  store.opened = { [seed.legacyRead.id]: t0 - DAY, [seed.both.id]: t0 - 2 * DAY, 424242: t0 - 31 * DAY };
+  store[`opened:${seed.both.id}`] = t0 - DAY;
+  store['opened:434343'] = t0 - 31 * DAY; // expired
+  store['opened:444444'] = t0 - DAY; // GitHub no longer has this thread (404)
+}
+
 const realFetch = globalThis.fetch;
 GlobalRegistrator.register({ url: 'moz-extension://smoke/inbox.html' });
 HTMLDialogElement.prototype.showModal ??= function () {
@@ -45,6 +60,43 @@ globalThis.fetch = async (url, opts = {}) => {
   return read ? realFetch(url, opts) : new Response(null, { status: 205 });
 };
 const listeners = () => ({ addListener() {}, removeListener() {} });
+// storage.local over `store`. Like the real thing, every change is reported to the onChanged
+// listeners of every extension page: here that is the inbox under test, so the test changing
+// storage through this looks to the inbox exactly like another tab doing it.
+const storageListeners = new Set();
+const storageChanged = (changes) => {
+  if (!Object.keys(changes).length) return;
+  setTimeout(() => {
+    for (const l of [...storageListeners]) l(changes, 'local');
+  });
+};
+const storage = {
+  get: async (keys) => {
+    if (keys == null) return structuredClone(store);
+    // An object asks for exactly its keys, with its values as the defaults.
+    const defaults = typeof keys === 'string' || Array.isArray(keys) ? {} : keys;
+    const names = Object.keys(defaults).concat(typeof keys === 'string' ? keys : Array.isArray(keys) ? keys : []);
+    const found = names.filter((k) => k in store).map((k) => [k, store[k]]);
+    return structuredClone({ ...defaults, ...Object.fromEntries(found) });
+  },
+  set: async (o) => {
+    const changes = {};
+    for (const [k, newValue] of Object.entries(structuredClone(o))) {
+      changes[k] = k in store ? { oldValue: store[k], newValue } : { newValue };
+      store[k] = newValue;
+    }
+    storageChanged(changes);
+  },
+  remove: async (keys) => {
+    const changes = {};
+    for (const k of [keys].flat()) {
+      if (!(k in store)) continue;
+      changes[k] = { oldValue: store[k] };
+      delete store[k];
+    }
+    storageChanged(changes);
+  },
+};
 globalThis.browser = {
   runtime: {
     id: 'smoke@test',
@@ -56,16 +108,11 @@ globalThis.browser = {
     openOptionsPage() {},
   },
   storage: {
-    local: {
-      get: async (keys) => {
-        if (typeof keys === 'string') return keys in store ? { [keys]: store[keys] } : {};
-        return { ...keys, ...store };
-      },
-      set: async (o) => {
-        Object.assign(store, structuredClone(o));
-      },
+    local: storage,
+    onChanged: {
+      addListener: (l) => storageListeners.add(l),
+      removeListener: (l) => storageListeners.delete(l),
     },
-    onChanged: listeners(),
   },
   tabs: {
     create: async (o) => {
@@ -106,7 +153,12 @@ const enriched = await until(
 
 const rows = () => $$('[data-row]');
 const rowByTitle = (t) => rows().find((r) => r.textContent.includes(t));
-const exp = fake && expectedView(fake.threads, { cap: store.repoCap, showRead, workflow });
+// The seeded opened thread is read but listed: for the expected view, as if it were unread.
+const listed = fake?.threads.map((t) => (t === seed?.legacyRead ? { ...t, unread: true } : t));
+const exp = fake && {
+  ...expectedView(listed, { cap: store.repoCap, showRead, workflow }),
+  unread: fake.threads.filter((t) => t.unread).length,
+};
 const repoCount = $$('section[data-repo]').length;
 if (exp) {
   step(
@@ -127,6 +179,18 @@ if (exp) {
   if (scenario === 'default') {
     step('answered discussion shows as answered', !!rowByTitle('Roadmap for 2027')?.querySelector('.text-open'));
   }
+}
+if (seed) {
+  const { legacyRead, both } = seed;
+  step(
+    'legacy opened map migrated to per-thread keys',
+    !('opened' in store) && store[`opened:${legacyRead.id}`] === t0 - DAY && !('opened:424242' in store),
+  );
+  step('migration keeps a newer per-thread entry', store[`opened:${both.id}`] === t0 - DAY);
+  step('expired opened entry deleted from storage', !('opened:434343' in store));
+  step('opened thread GitHub no longer has is forgotten', !('opened:444444' in store));
+  const row = $(`[data-row="${legacyRead.id}"]`);
+  step('thread from the legacy map is listed, as read', !!row && !row.hasAttribute('data-unread'));
 }
 step('reason/type chips rendered', $$('.chip').length > 0, `${$$('.chip').length} chips`);
 
@@ -200,7 +264,7 @@ step(
 }
 if (workflow === 'done' && openedId) {
   step('done mode: opened row stays listed', !!$(`[data-row="${openedId}"]`));
-  step('done mode: opened row remembered', openedId in (store.opened ?? {}));
+  step('done mode: opened row remembered', typeof store[`opened:${openedId}`] === 'number' && !('opened' in store));
   step('done mode: opening sends no API call', !mutations.some((m) => /^(PATCH|PUT) /.test(m)));
 }
 for (let i = rows().length; i > 0; i--) await press('k');
@@ -225,6 +289,54 @@ if (exp && workflow === 'done') {
     `${countBefore} -> ${document.title}`,
   );
   step('fake GitHub received the done calls', fake.threads.filter((t) => t.unread).length === exp.unread - pick);
+}
+
+const refresh = async () => {
+  await press('.');
+  await until(() => !$('.animate-spin'));
+  await wait(20);
+};
+
+// A second inbox tab: all this tab sees of it is storage.onChanged.
+if (seed) {
+  // The thread the other tab marks done: opened and read, here focused and selected.
+  const { id } = seed.legacyRead;
+  for (let i = rows().length; i > 0; i--) await press('j');
+  await press('x');
+  step(
+    '(the opened row is last, focused and selected)',
+    rows().at(-1).matches(`[data-row="${id}"][data-focused][data-selected]`),
+  );
+  const before = { rows: rows().length, title: document.title };
+  await storage.remove(`opened:${id}`);
+  await wait(50);
+  step(
+    'row marked done in another tab is dropped',
+    !$(`[data-row="${id}"]`) && rows().length === before.rows - 1,
+    `${before.title} -> ${document.title}`,
+  );
+  step(
+    '...with its selection, and focus moves to a neighbour',
+    !$('[data-selected]') && $('[data-focused]') === rows().at(-1),
+  );
+  await refresh();
+  step('...and it stays gone after a refresh', !$(`[data-row="${id}"]`) && rows().length === before.rows - 1);
+
+  // The other tab opens a thread; GitHub marks it read once that page loads.
+  const other = byTitle('v2.0.0');
+  step('(the row to open elsewhere is unread)', !!$(`[data-row="${other.id}"][data-unread]`));
+  await storage.set({ [`opened:${other.id}`]: Date.now() });
+  await wait(50);
+  step('row opened in another tab shows as read', !!$(`[data-row="${other.id}"]:not([data-unread])`));
+  other.unread = false;
+  const mine = $('[data-focused]').dataset.row;
+  await press('o');
+  step(
+    '...and is still remembered after this tab opens a row',
+    mine !== other.id && store[`opened:${mine}`] >= t0 && `opened:${other.id}` in store,
+  );
+  await refresh();
+  step('...and stays listed (read) after a refresh', !!$(`[data-row="${other.id}"]:not([data-unread])`));
 }
 
 const groupRead = $$('button[title^="Mark everything in this repo read"]').find((b) => !b.disabled);

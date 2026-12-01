@@ -5,7 +5,17 @@ import { browser } from 'wxt/browser';
 import { GitHub, runPool } from './api';
 import { Enricher, infoKey } from './enrich';
 import { fetchInbox } from './fetch-inbox';
-import { DEFAULTS, getOpened, getSettings, type OpenedMap, type Settings, setOpened } from './settings';
+import {
+  addOpened,
+  DEFAULTS,
+  getSettings,
+  loadOpened,
+  OPENED_TTL_MS,
+  type OpenedChange,
+  type OpenedMap,
+  removeOpened,
+  type Settings,
+} from './settings';
 import type { RepoGroup, SubjectInfo, Thread } from './types';
 import { latestCommentUrl, subjectHtmlUrl, subjectNumber } from './urls';
 
@@ -38,8 +48,13 @@ class Inbox {
   #enricher: Enricher | null = null;
   /** Thread id -> updated_at when we marked it read; masks API lag on refresh. */
   #localRead = new Map<string, string>();
-  /** Done workflow: threads opened from here and not marked done yet (persisted). */
+  /**
+   * Done workflow: threads opened from the inbox and not marked done yet. A copy of what's in
+   * storage, which other inbox tabs change too; syncOpened() keeps it current.
+   */
   #opened: OpenedMap = {};
+  /** Settles once #opened is loaded from storage. */
+  #openedLoaded: Promise<void> = Promise.resolve();
   #lastSelectId: string | null = null;
   #toastId = 0;
 
@@ -115,7 +130,10 @@ class Inbox {
   // ------------------------------------------------------------ loading
 
   async init() {
-    this.#opened = await getOpened();
+    this.#openedLoaded = loadOpened().then((map) => {
+      this.#opened = map;
+    });
+    await this.#openedLoaded;
     this.applySettings(await getSettings(), true);
     setInterval(() => {
       this.now = Date.now();
@@ -160,6 +178,9 @@ class Inbox {
       if (gone.length) this.#forgetOpened(gone);
       const next: Record<string, Thread> = {};
       for (const n of items) {
+        // Done workflow: a read thread is listed only while it's remembered as opened. Skip one
+        // that was forgotten (marked done in another tab) while this fetch was in flight.
+        if (this.doneMode && !n.unread && !(n.id in this.#opened)) continue;
         const lr = this.#localRead.get(n.id);
         if (lr && n.unread) {
           if (n.updated_at <= lr) n.unread = false;
@@ -208,14 +229,34 @@ class Inbox {
   }
 
   #forgetOpened(ids: string[]) {
-    let changed = false;
-    for (const id of ids) {
-      if (id in this.#opened) {
+    const known = ids.filter((id) => id in this.#opened);
+    for (const id of known) delete this.#opened[id];
+    if (known.length) removeOpened(known);
+  }
+
+  /**
+   * Opened threads changed in storage. Every inbox tab hears of every change, including the tab
+   * that made it (which has applied it already, so this has to be idempotent).
+   */
+  async syncOpened(changes: OpenedChange[]) {
+    await this.#openedLoaded; // a change that arrives while init() is still reading applies on top
+    const cutoff = Date.now() - OPENED_TTL_MS;
+    const drop: string[] = [];
+    for (const { id, at } of changes) {
+      if (at !== undefined) {
+        // Opened in another tab: GitHub marks it read when that page loads.
+        this.#opened[id] = at;
+        const n = this.doneMode ? this.items[id] : undefined;
+        if (n?.unread) n.unread = false;
+      } else if (id in this.#opened) {
+        // Forgotten in another tab: marked done there, or GitHub no longer has it. The exception
+        // is an entry that merely expired; a thread that is unread again still belongs here.
+        const expired = this.#opened[id] <= cutoff;
         delete this.#opened[id];
-        changed = true;
+        if (this.doneMode && !(expired && this.items[id]?.unread)) drop.push(id);
       }
     }
-    if (changed) setOpened(this.#opened);
+    this.#dropRows(drop);
   }
 
   #pushBadge() {
@@ -351,16 +392,23 @@ class Inbox {
     );
   }
 
+  /** Take rows out of the list, moving focus off them and deselecting them. */
+  #dropRows(ids: string[]) {
+    const present = ids.filter((id) => id in this.items);
+    if (!present.length) return;
+    this.focusId = this.#focusAfterRemoving(present);
+    for (const id of present) {
+      delete this.items[id];
+      this.selected.delete(id);
+    }
+    this.#pushBadge();
+  }
+
   /** Optimistically remove rows, run `fn` per item, put failures back. */
   async #removeWith(ids: string[], fn: (n: Thread) => Promise<unknown>, verb: string) {
     const items = this.#threads(ids).map((n) => $state.snapshot(n) as Thread);
     if (!items.length) return;
-    this.focusId = this.#focusAfterRemoving(ids);
-    for (const n of items) {
-      delete this.items[n.id];
-      this.selected.delete(n.id);
-    }
-    this.#pushBadge();
+    this.#dropRows(ids);
     const failed = await runPool(items, fn);
     const failedIds = new Set(failed.map((n) => n.id));
     this.#forgetOpened(items.filter((n) => !failedIds.has(n.id)).map((n) => n.id));
@@ -408,8 +456,9 @@ class Inbox {
     this.setFocus(id, false);
     if (this.doneMode) {
       // GitHub marks it read when the page loads; keep it listed until it's marked done.
-      this.#opened[id] = Date.now();
-      setOpened(this.#opened);
+      const at = Date.now();
+      this.#opened[id] = at;
+      addOpened(id, at);
       const n = this.items[id];
       if (n) n.unread = false;
     } else if (this.settings.markReadOnOpen) this.markRead([id]);
