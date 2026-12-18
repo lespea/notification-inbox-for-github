@@ -55,6 +55,8 @@ class HistoryView {
   shown = $derived(this.matches.slice(0, this.limit));
 
   #seq = 0;
+  /** The account (AccountSummary.id) the records are of. */
+  #recordsOf: string | null = null;
   #searchTimer: ReturnType<typeof setTimeout> | undefined;
   #reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -94,6 +96,14 @@ class HistoryView {
 
   async load() {
     const seq = ++this.#seq;
+    // Another account's records are not shown while this one's are read.
+    if (recorder.accountId !== this.#recordsOf) {
+      this.#recordsOf = null;
+      this.records = [];
+      this.account = null;
+      this.status = 'loading';
+    }
+    const of = recorder.accountId;
     try {
       const read = await recorder.load();
       if (seq !== this.#seq) return;
@@ -102,6 +112,7 @@ class HistoryView {
         if (read.status === 'no-account') this.records = [];
         return;
       }
+      this.#recordsOf = of;
       this.account = read.account;
       this.records = read.records.sort(byRecent);
       this.status = 'ready';

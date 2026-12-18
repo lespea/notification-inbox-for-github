@@ -1365,7 +1365,13 @@ if (fake) {
   await press('Escape');
   {
     const count = (await signedInRecords()).length;
-    await press('h');
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }));
+    await wait(0); // rendered, but the background has not answered yet
+    step(
+      "the History view doesn't show the pasted token's records while it reads the sign-in's",
+      !$('[data-history-count]') || $('[data-history-count]').textContent.includes(`for ${oauth.login}`),
+      `${historyRows().length} rows at first`,
+    );
     step(
       "after the renewal: still the same account's history, and still no /user request",
       (await until(() => historyRows().length > 0)) &&

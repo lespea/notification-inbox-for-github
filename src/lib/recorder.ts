@@ -58,6 +58,11 @@ export class Recorder {
     this.#send = send;
   }
 
+  /** The id (AccountSummary.id) of the account whose history this page records and reads, or null. */
+  get accountId(): string | null {
+    return this.#config?.enabled ? (this.#config.account?.id ?? null) : null;
+  }
+
   /** Called with every settings change. */
   configure(next: RecorderConfig) {
     const prev = this.#config;
