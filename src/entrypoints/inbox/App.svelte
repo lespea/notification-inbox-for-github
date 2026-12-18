@@ -10,9 +10,10 @@
   import HelpDialog from '../../components/HelpDialog.svelte';
   import HistoryView from '../../components/HistoryView.svelte';
   import RepoGroup from '../../components/RepoGroup.svelte';
+  import { onCredentialsChanged } from '../../lib/credentials-changed';
   import { historyView } from '../../lib/history-view.svelte';
   import { ASK_ALL_DONE_OVER, inbox } from '../../lib/inbox.svelte';
-  import { getCredential, onCredentialsChanged } from '../../lib/session';
+  import { accountInUse } from '../../lib/inbox-api';
   import {
     getSettings,
     openedChanges,
@@ -162,12 +163,13 @@
     // The address may say History (a reload, or Forward into it); the history needs the settings first.
     inbox.init().then(() => historyView.sync());
 
-    // The settings and the credential as stored now. Only the latest of overlapping reads is applied.
+    // The settings and the account in use as stored now (the account as the background describes
+    // it: this page never reads the credentials). Only the latest of overlapping reads is applied.
     let reads = 0;
     const reapply = async () => {
       const mine = ++reads;
-      const [settings, credential] = await Promise.all([getSettings(), getCredential()]);
-      if (mine === reads) inbox.applySettings(settings, credential);
+      const [settings, account] = await Promise.all([getSettings(), accountInUse()]);
+      if (mine === reads) inbox.applySettings(settings, account);
     };
     const onStorage = (changes: Record<string, { newValue?: unknown }>, area: string) => {
       if (area !== 'local') return;

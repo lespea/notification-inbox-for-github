@@ -5,13 +5,18 @@
 // --fixtures[=scenario]: against the fake GitHub in tests/fake-github.mjs, with exact assertions.
 // No token or network needed (CI).
 //
-// IndexedDB (the credentials and the history) runs on fake-indexeddb.
+// The inbox page runs with the BUILT background script beside it, which sends its GitHub requests
+// (the page holds no credential): both are loaded here and talk through runtime messages. The fake
+// GitHub (or, live, the guard that keeps mutations from being sent) sits at fetch(), where the
+// background's requests come out. IndexedDB (the credentials and the history) runs on
+// fake-indexeddb.
 //
 // Usage: [GITHUB_TOKEN=…] node tests/smoke.mjs [--fixtures[=no-discussions]] [--read] [--show-read]
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { runInThisContext } from 'node:vm';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { openCredentials, readCredentials, writeCredentials } from '../src/lib/credential-store.ts';
 import { createFakeGitHub, expectedView } from './fake-github.mjs';
@@ -64,9 +69,15 @@ let userLookups = 0;
 let intercept = null;
 /** What browser.permissions.contains answers: whether the api.github.com permission is granted. */
 let apiPermission = true;
+/** The inbox's GitHub requests the background is serving right now, and API requests made outside one. */
+let relaying = 0;
+let unrelayed = 0;
 globalThis.fetch = async (url, opts = {}) => {
   const method = opts.method ?? 'GET';
-  if (String(url).startsWith('https://api.github.com/')) apiAuth.push(opts.headers?.Authorization ?? '');
+  if (String(url).startsWith('https://api.github.com/')) {
+    apiAuth.push(opts.headers?.Authorization ?? '');
+    if (!relaying) unrelayed++;
+  }
   if (String(url) === 'https://api.github.com/user') userLookups++;
   const read = method === 'GET' || String(url).endsWith('/graphql');
   if (!read)
@@ -153,27 +164,64 @@ const setCredentials = async (patch) => {
   await writeCredentials(credentialsDb, patch);
   await session.set({ credentialsChanged: `${Date.now()}-${Math.random()}` });
 };
-globalThis.browser = {
+// Two extension contexts, as in Firefox: the inbox page under test and the BUILT background
+// (.output/firefox-mv3/background.js), each with its own `browser`, connected the way Firefox
+// connects them. runtime.sendMessage reaches the other context's onMessage listeners with a
+// structured clone each way, and the first listener that returns a promise answers. The inbox has
+// no credential and sends every GitHub request as a message, so each one goes through the
+// background's real code (its checks, the credentials database, token renewal) and out through
+// the fetch() above, which is how the fake GitHub sees it: with the background's Authorization.
+const EXT = 'moz-extension://smoke/';
+/** The background's runtime.onMessage listeners. */
+const backgroundListeners = new Set();
+/** Deliver `message` to `listeners` as Firefox does; resolves to the answer (undefined if none). */
+const deliver = async (listeners, message, sender) => {
+  const relayed = listeners === backgroundListeners && message?.type === 'github-api';
+  if (relayed) relaying++;
+  try {
+    return await answer(listeners, message, sender);
+  } finally {
+    if (relayed) relaying--;
+  }
+};
+const answer = async (listeners, message, sender) => {
+  const answers = [];
+  for (const l of [...listeners]) {
+    const r = l(structuredClone(message), sender);
+    if (r && typeof r.then === 'function') answers.push(r);
+  }
+  if (!answers.length) return undefined;
+  // A listener that rejects makes sendMessage reject with its message (as Firefox does).
+  return structuredClone(await Promise.race(answers));
+};
+const runtime = (listeners, sendTo, senderUrl) => ({
+  id: 'smoke@test',
+  getURL: (p) => `${EXT}${p.replace(/^\//, '')}`,
+  sendMessage: (m) => deliver(sendTo, m, { id: 'smoke@test', url: senderUrl }),
+  onMessage: {
+    addListener: (l) => listeners.add(l),
+    removeListener: (l) => listeners.delete(l),
+  },
+});
+const storageApi = (listeners) => ({
+  local: storage,
+  session,
+  onChanged: {
+    addListener: (l) => listeners.add(l),
+    removeListener: (l) => listeners.delete(l),
+  },
+});
+const pageRuntime = runtime(messageListeners, backgroundListeners, `${EXT}inbox.html`);
+const pageBrowser = {
   runtime: {
-    id: 'smoke@test',
-    getURL: (p) => p,
-    sendMessage: async (m) => {
+    ...pageRuntime,
+    sendMessage: (m) => {
       if (m?.type === 'badge') badges.push(m.count);
-    },
-    onMessage: {
-      addListener: (l) => messageListeners.add(l),
-      removeListener: (l) => messageListeners.delete(l),
+      return pageRuntime.sendMessage(m);
     },
     openOptionsPage() {},
   },
-  storage: {
-    local: storage,
-    session,
-    onChanged: {
-      addListener: (l) => storageListeners.add(l),
-      removeListener: (l) => storageListeners.delete(l),
-    },
-  },
+  storage: storageApi(storageListeners),
   tabs: {
     create: async (o) => {
       mutations.push(`TAB ${o.url} active=${o.active}`);
@@ -183,6 +231,27 @@ globalThis.browser = {
     contains: async ({ origins }) => apiPermission || !origins.includes('https://api.github.com/*'),
   },
 };
+/** Ignore a registration: what the background does on its own (below) is not under test here. */
+const inert = { addListener() {}, removeListener() {} };
+const backgroundBrowser = {
+  runtime: {
+    ...runtime(backgroundListeners, messageListeners, `${EXT}background.html`),
+    onInstalled: inert,
+    onStartup: inert,
+  },
+  // Its alarms never fire, and it isn't told of storage changes: the badge poll, which both start,
+  // would add requests of its own to the ones the checks below count. tests/unit.mjs covers the
+  // poll (pollUnread) and tests/firefox.mjs runs it for real.
+  storage: storageApi(new Set()),
+  alarms: { get: async () => undefined, create() {}, onAlarm: inert },
+  action: { setBadgeText() {}, setBadgeBackgroundColor() {}, setBadgeTextColor() {}, onClicked: inert },
+  tabs: { create: async () => {}, update: async () => {} },
+};
+// The built scripts take `browser` from the global when they load: the background is loaded with
+// its own, then the page with the page's.
+globalThis.browser = backgroundBrowser;
+runInThisContext(readFileSync(`${OUT}/background.js`, 'utf8'), { filename: `${OUT}/background.js` });
+globalThis.browser = pageBrowser;
 
 // Load the page script the same way inbox.html does.
 const html = readFileSync(`${OUT}/inbox.html`, 'utf8');
@@ -1733,6 +1802,12 @@ if (fake) {
   await refresh();
   step('...and a later refresh leaves the focus where it was moved to', $('[data-focused]') === rows()[1]);
 }
+
+step(
+  'every API request was sent by the background, on a message from the inbox (which has no token)',
+  apiAuth.length > 0 && unrelayed === 0,
+  `${apiAuth.length} requests, ${unrelayed} outside a message`,
+);
 
 console.log('\nintercepted (not sent):');
 for (const m of mutations) console.log(`  ${m}`);

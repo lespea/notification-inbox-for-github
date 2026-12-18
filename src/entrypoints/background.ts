@@ -1,8 +1,10 @@
 import { type Browser, browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { GitHub, type LastPoll, pollUnread } from '../lib/api';
-import { pruneStoredHistory } from '../lib/history';
-import { getCredential, onCredentialsChanged, savePat, tokenSource } from '../lib/session';
+import { ApiError, GitHub, type LastPoll, pollUnread, type Transport, tokenTransport } from '../lib/api';
+import { ACCOUNT_MESSAGE, API_MESSAGE, serveApiMessage } from '../lib/api-relay';
+import { ACCOUNT_CHANGED, accountKey, accountSummary } from '../lib/auth';
+import { pruneStoredHistory, sha256 } from '../lib/history';
+import { getAccountSummary, getCredential, onCredentialsChanged, savePat, tokenSource } from '../lib/session';
 import { getSettings, inboxUrl, openSettingsTab } from '../lib/settings';
 
 const ALARM = 'poll';
@@ -24,7 +26,9 @@ const LAST_POLL = 'lastPoll';
 type Message =
   | { type: 'open-inbox'; newTab?: boolean; replace?: boolean }
   | { type: 'badge'; count: number }
-  | { type: 'poll' };
+  | { type: 'poll' }
+  | { type: typeof API_MESSAGE }
+  | { type: typeof ACCOUNT_MESSAGE };
 
 /**
  * `loadReplace` is Firefox-only (the load replaces the tab's current history entry instead of
@@ -73,10 +77,11 @@ async function applyRetention() {
 }
 
 /**
- * The badge count, with the same credential logic as the inbox (a pasted token, or a sign-in whose
- * access token is renewed when due). A sign-in is renewed here once it would expire before the
- * next poll or so, which keeps it alive in a browser that stays open with no inbox tab; the inbox
- * and settings pages renew it themselves as well, since this page may not be running.
+ * The badge count, with the same credential logic as the inbox's requests (a pasted token, or a
+ * sign-in whose access token is renewed when due). A sign-in is renewed here once it would expire
+ * before the next poll or so, which keeps it alive in a browser that stays open with no inbox tab;
+ * the inbox's requests (sent from here too, see inboxTransport) and the settings page renew it as
+ * well when they find it due.
  *
  * `fresh`: the credentials changed, so the last poll's answer may be another account's.
  * `timed`: the alarm asks, which waits for the X-Poll-Interval GitHub answered the last poll with
@@ -125,6 +130,18 @@ function fromOwnPage(sender: Browser.runtime.MessageSender): boolean {
 /** A count the badge can show: a non-negative (finite) integer. */
 function isBadgeCount(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0;
+}
+
+/**
+ * How a request the inbox asked for (api-relay.ts) goes out: with the token of the account it
+ * names, if that is still the account in use. The token source is tied to that account as well
+ * (SourceOptions.account), so a change of account between this check and the request (or its
+ * renewal and retry) fails it rather than sending it with another account's token.
+ */
+async function inboxTransport(account: string): Promise<Transport> {
+  const cred = await getCredential();
+  if (((await accountSummary(cred, sha256))?.id ?? '') !== account) throw new ApiError(0, ACCOUNT_CHANGED);
+  return tokenTransport(tokenSource({ account: accountKey(cred) }));
 }
 
 /** Focus an existing inbox tab if there is one, otherwise open a new one. */
@@ -188,6 +205,14 @@ export default defineBackground(() => {
       case 'poll': // extension pages only
         if (fromOwnPage(sender)) return poll();
         return;
+      // The inbox's GitHub requests and whose account it is. Taken from any of the extension's
+      // contexts: the inbox page now, and the inbox drawn in github.com by the content script
+      // later. So the sender proves nothing, and what may be sent is decided by the request alone
+      // (serveApiMessage checks it); the answer never holds a token.
+      case API_MESSAGE:
+        return serveApiMessage(raw, inboxTransport);
+      case ACCOUNT_MESSAGE:
+        return getAccountSummary();
     }
   });
 

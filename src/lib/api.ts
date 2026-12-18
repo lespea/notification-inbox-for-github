@@ -18,7 +18,7 @@ export class ApiError extends Error {
  * api.github.com. The token goes out with every request and some URLs come from response data
  * (the Link header, `subject.url`), so nothing else may ever reach fetch().
  */
-function apiUrl(path: string): URL {
+export function apiUrl(path: string): URL {
   let url: URL | null = null;
   try {
     url = new URL(path, `${API}/`);
@@ -83,6 +83,70 @@ export interface TokenSource {
    * now (renewed here, or by another extension page meanwhile), so the request is worth one retry.
    */
   rejected(used: string): Promise<boolean>;
+}
+
+/** One HTTP exchange with the API, as GitHub.req() hands it to its transport. */
+export interface ApiRequest {
+  method: string;
+  /** Always on api.github.com: req() has checked it. */
+  url: URL;
+  /** Sent as JSON. */
+  body?: unknown;
+  /** Extra request headers: only ever If-None-Match. */
+  headers?: Record<string, string>;
+}
+
+/**
+ * Sends one request with the user's token and resolves to GitHub's answer, whatever its status.
+ * Everything else a client does (pagination, ETag caches, rate-limit pauses, error texts) stays in
+ * GitHub, so the inbox can hand this single step to the extension's background (api-relay.ts),
+ * which holds the token, while the settings page and the background use tokenTransport().
+ */
+export type Transport = (request: ApiRequest) => Promise<Response>;
+
+/** "GET /notifications?all=false" for error messages. */
+export function describeRequest(method: string, url: URL): string {
+  return `${method} ${url.pathname}${url.search}`;
+}
+
+/**
+ * The transport that holds the token: asks `source` for it before every request, refuses a
+ * response that was redirected off api.github.com, and on a 401 retries once if the source has
+ * another token by then (see TokenSource).
+ */
+export function tokenTransport(source: TokenSource): Transport {
+  return async ({ method, url, body, headers }) => {
+    let renewed = false;
+    for (;;) {
+      const token = await source.get();
+      const res = await fetch(url.href, {
+        method,
+        cache: 'no-store',
+        // GitHub 301s renamed repos to another api.github.com URL, so redirects are followed. Should
+        // one ever point elsewhere, fetch drops Authorization on the cross-origin hop (Fetch
+        // standard) and the response is refused below.
+        redirect: 'follow',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${token}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+          ...headers,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      // Where the response came from after redirects (empty for synthetic responses in tests).
+      if (res.url && new URL(res.url).origin !== API) {
+        throw new ApiError(0, `${describeRequest(method, url)}: redirected away from api.github.com`);
+      }
+      if (res.status === 401 && !renewed && (await source.rejected(token))) {
+        renewed = true;
+        res.body?.cancel().catch(() => {});
+        continue;
+      }
+      return res;
+    }
+  };
 }
 
 export interface GitHubOptions {
@@ -178,7 +242,7 @@ function resetText(seconds: number, now: number): string {
 }
 
 export class GitHub {
-  readonly #source: TokenSource;
+  readonly #transport: Transport;
   readonly #retries: number;
   readonly #onWait: ((seconds: number) => void) | undefined;
   /** Rate-limit pause: no request of this client is sent before this time (epoch ms). */
@@ -193,8 +257,15 @@ export class GitHub {
    */
   pollAgainAt = 0;
 
-  constructor(token: string | TokenSource, options: GitHubOptions = {}) {
-    this.#source = typeof token === 'string' ? { get: async () => token, rejected: async () => false } : token;
+  /**
+   * `auth`: a fixed token (a pasted personal access token), a TokenSource (auth.ts has the one for
+   * a sign-in), or a Transport that sends the requests some other way (the inbox's: api-relay.ts).
+   */
+  constructor(auth: string | TokenSource | Transport, options: GitHubOptions = {}) {
+    this.#transport =
+      typeof auth === 'function'
+        ? auth
+        : tokenTransport(typeof auth === 'string' ? { get: async () => auth, rejected: async () => false } : auth);
     this.#retries = Math.max(0, options.retries ?? 3);
     this.#onWait = options.onWait;
   }
@@ -225,38 +296,17 @@ export class GitHub {
    * of at most MAX_WAIT seconds, every request of this client pauses that long and this one is
    * retried, up to `retries` times. Otherwise it fails with an ApiError saying when the limit resets.
    *
-   * A 401 is retried once, with a new token, if the token source has one (see TokenSource).
+   * A 401 is retried once, with a new token, if the token source has one (tokenTransport()).
    *
    * Any status but 2xx throws an ApiError, except a 304 answering a conditional request (an
    * If-None-Match in `headers`), which is returned for the caller to use its cached copy.
    */
   async req(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<Response> {
     const url = apiUrl(path);
-    const what = `${method} ${url.pathname}${url.search}`;
-    let renewed = false;
+    const what = describeRequest(method, url);
     for (let attempt = 0; ; attempt++) {
       await this.#whilePaused();
-      const token = await this.#source.get();
-      const res = await fetch(url.href, {
-        method,
-        cache: 'no-store',
-        // GitHub 301s renamed repos to another api.github.com URL, so redirects are followed. Should
-        // one ever point elsewhere, fetch drops Authorization on the cross-origin hop (Fetch
-        // standard) and the response is refused below.
-        redirect: 'follow',
-        headers: {
-          Accept: 'application/vnd.github+json',
-          Authorization: `Bearer ${token}`,
-          'X-GitHub-Api-Version': '2022-11-28',
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-          ...headers,
-        },
-        body: body ? JSON.stringify(body) : undefined,
-      });
-      // Where the response came from after redirects (empty for synthetic responses in tests).
-      if (res.url && new URL(res.url).origin !== API) {
-        throw new ApiError(0, `${what}: redirected away from api.github.com`);
-      }
+      const res = await this.#transport({ method, url, body, headers });
       const now = Date.now();
       const wait = rateLimitWait(res, now);
       if (wait !== null) {
@@ -268,12 +318,6 @@ export class GitHub {
         }
         res.body?.cancel().catch(() => {});
         this.#pause(wait);
-        continue;
-      }
-      if (res.status === 401 && !renewed && (await this.#source.rejected(token))) {
-        renewed = true;
-        attempt--; // not one of the rate-limit retries
-        res.body?.cancel().catch(() => {});
         continue;
       }
       if (res.status === 304 && headers?.['If-None-Match']) return res;

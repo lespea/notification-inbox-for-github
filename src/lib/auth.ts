@@ -70,6 +70,54 @@ export function accessKey(cred: Credential | null): string {
   return `${cred.oauth.invalid ? 'invalid' : 'ok'}:${[...cred.oauth.scopes].sort().join(',')}`;
 }
 
+/**
+ * What the inbox may know about the account in use, handed out by the background: no token, and
+ * nothing a token could be rebuilt from. The inbox may come to run in github.com pages, which must
+ * never hold a credential.
+ *   id      Changes exactly when accountKey() does, but holds no secret: for a pasted token it
+ *           carries a SHA-256 of the token instead of the token. The inbox names it in every
+ *           request it asks the background to send, which refuses once it is no longer the account
+ *           in use.
+ *   access  accessKey(): changes when the same account signs in again with other scopes, or its
+ *           sign-in lapses or comes back.
+ *   tokenHash  The SHA-256 (hex) of a pasted token, under which the history remembers whose it is.
+ */
+// biome-ignore format: one variant per line reads better than a packed union
+export type AccountSummary =
+  | { kind: 'pat'; id: string; access: string; tokenHash: string }
+  | { kind: 'oauth'; id: string; access: string; login: string; scopes: string[]; invalid: boolean };
+
+/**
+ * The summary of `cred`, or null for none. `sha256` hashes the pasted token (history.ts has one);
+ * it is given in rather than imported so this file stays free of WebCrypto and IndexedDB code.
+ */
+export async function accountSummary(
+  cred: Credential | null,
+  sha256: (text: string) => Promise<string | null>,
+): Promise<AccountSummary | null> {
+  if (!cred) return null;
+  const access = accessKey(cred);
+  if (cred.kind === 'oauth') {
+    const o = cred.oauth;
+    return {
+      kind: 'oauth',
+      id: `oauth:${o.login}`,
+      access,
+      login: o.login,
+      scopes: [...o.scopes],
+      invalid: !!o.invalid,
+    };
+  }
+  const tokenHash = await sha256(cred.token);
+  // Without a hash there is no id that is safe to hand out, and an id shared by every token would
+  // let one account's requests go out with another's.
+  if (!tokenHash) throw new Error("Can't identify the personal access token: WebCrypto is unavailable");
+  return { kind: 'pat', id: `pat:${tokenHash}`, access, tokenHash };
+}
+
+/** Why a client tied to one account (SourceOptions.account, or an inbox's AccountSummary) refuses to send. */
+export const ACCOUNT_CHANGED = 'The GitHub account in use has changed';
+
 /** An access token is renewed this long before it expires (or halfway through a shorter life). */
 export const EARLY_MS = 5 * 60_000;
 /** After a renewal that got no answer, the next attempt in this context waits this long. */
@@ -156,7 +204,7 @@ export interface AuthEnv {
   read(): Promise<StoredAuth>;
   /** Write the given keys to storage, in one call. */
   write(patch: Partial<StoredAuth>): Promise<void>;
-  /** Run `fn` holding the lock every extension context shares (inbox tabs, settings, background). */
+  /** Run `fn` holding the lock every extension context shares (the settings page, the background). */
   lock<T>(fn: () => Promise<T>): Promise<T>;
   /** The refresh request (oauth.ts). Rejects with `code: 'bad_refresh_token'` if GitHub refuses the token. */
   refresh(refreshToken: string): Promise<TokenResponse>;
@@ -186,8 +234,8 @@ export const SIGN_IN_AGAIN = 'The GitHub sign-in has expired or was revoked; sig
  * One per extension context. Hands the API client a valid token for every request and renews an
  * OAuth access token when it is due.
  *
- * Refresh tokens are single-use, and every context (each inbox tab, the settings page, the
- * background) has its own Auth and may find the token due at the same moment. So a renewal runs
+ * Refresh tokens are single-use, and every context that holds the credential (each settings page,
+ * the background) has its own Auth and may find the token due at the same moment. So a renewal runs
  * under the lock all contexts share, starts by reading storage again (another context may have
  * renewed while this one waited), and stores the new pair before letting go of the lock.
  */
@@ -226,7 +274,7 @@ export class Auth {
   #bound(stored: StoredAuth, { account }: SourceOptions): Credential | null {
     const cred = activeCredential(stored);
     if (account !== undefined && accountKey(cred) !== account) {
-      throw new ApiError(0, 'The GitHub account in use has changed');
+      throw new ApiError(0, ACCOUNT_CHANGED);
     }
     return cred;
   }

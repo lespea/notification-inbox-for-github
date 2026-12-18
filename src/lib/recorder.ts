@@ -19,7 +19,6 @@ import {
   rememberLogin,
   type Sighting,
   type Stamp,
-  sha256,
 } from './history.ts';
 import type { SubjectInfo, Thread } from './types';
 import { githubUrl, subjectHtmlUrl, subjectNumber } from './urls.ts';
@@ -31,10 +30,11 @@ import { githubUrl, subjectHtmlUrl, subjectNumber } from './urls.ts';
  *          sees it. A sign-in that has to be renewed by signing in again still has its login, so
  *          its history stays readable (the inbox fetches nothing meanwhile, so nothing new is
  *          recorded either).
- *   token  A pasted personal access token: GitHub is asked whose it is (`login` below), once; the
- *          answer is remembered under a SHA-256 of the token, so the token isn't stored again.
+ *   token  A pasted personal access token, by the SHA-256 of it (AccountSummary.tokenHash): the
+ *          recorder never sees the token itself. GitHub is asked whose it is (`login` below), once;
+ *          the answer is remembered under that hash.
  */
-export type RecorderIdentity = { kind: 'login'; login: string } | { kind: 'token'; token: string };
+export type RecorderIdentity = { kind: 'login'; login: string } | { kind: 'token'; hash: string };
 
 export interface RecorderConfig {
   /** The history setting. Turning it off deletes what is stored. */
@@ -50,7 +50,7 @@ export interface RecorderConfig {
 /** Compared, never shown or stored: changes when the account (or the pasted token) does. */
 function identityKey(identity: RecorderIdentity | null | undefined): string {
   if (!identity) return '';
-  return identity.kind === 'login' ? `login:${identity.login}` : `token:${identity.token}`;
+  return identity.kind === 'login' ? `login:${identity.login}` : `token:${identity.hash}`;
 }
 
 function toSighting(n: Thread, info: SubjectInfo): Sighting {
@@ -133,12 +133,11 @@ export class Recorder {
     const identity = config.identity;
     if (!db || !identity) return null;
     if (identity.kind === 'login') return identity.login;
-    // Remembered under a hash of the token, so the token is not stored a second time.
-    const hash = await sha256(identity.token);
-    const cached = hash ? await cachedLogin(db, hash) : null;
+    // Remembered under the hash of the token, so the token is not stored a second time.
+    const cached = await cachedLogin(db, identity.hash);
     if (cached) return cached;
     const login = await config.login();
-    if (hash) await rememberLogin(db, hash, login);
+    await rememberLogin(db, identity.hash, login);
     return login;
   }
 

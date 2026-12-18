@@ -486,19 +486,21 @@ test('recorder: a sign-in files history under its login, without asking GitHub o
 
 test('recorder: a pasted token is looked up once and remembered by hash; another token is asked again', async () => {
   await clearHistory(await openHistory());
-  const { rec, db, lookups } = await recorderUnderTest({ identity: { kind: 'token', token: 'pat-one' } });
+  // The recorder is given the token's hash (AccountSummary.tokenHash), never the token.
+  const [one, two] = await Promise.all([sha256('pat-one'), sha256('pat-two')]);
+  const { rec, db, lookups } = await recorderUnderTest({ identity: { kind: 'token', hash: one } });
   assert.equal(await rec.account(), 'pat-user');
   assert.equal(await rec.account(), 'pat-user');
   assert.deepEqual(lookups, ['GET /user']);
-  assert.equal(await cachedLogin(db, await sha256('pat-one')), 'pat-user');
+  assert.equal(await cachedLogin(db, one), 'pat-user');
   // A fresh page (new recorder) with the same token: from the cache.
-  const again = await recorderUnderTest({ identity: { kind: 'token', token: 'pat-one' } });
+  const again = await recorderUnderTest({ identity: { kind: 'token', hash: one } });
   assert.equal(await again.rec.account(), 'pat-user');
   assert.deepEqual(again.lookups, []);
   rec.configure({
     enabled: true,
     days: 365,
-    identity: { kind: 'token', token: 'pat-two' },
+    identity: { kind: 'token', hash: two },
     login: async () => 'other',
   });
   assert.equal(await rec.account(), 'other');

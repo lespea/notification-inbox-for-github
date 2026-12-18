@@ -4,9 +4,11 @@
 // opens the inbox, exercises it, checks the github.com redirect and the about:addons settings, and
 // saves screenshots to .output/screenshots/.
 //
-// Live (default): your token and real notifications. Mutating API calls are blocked twice: a BiDi
-// network intercept fails every non-GET request to api.github.com except GraphQL queries, and an
-// in-page fetch guard records them instead of sending. The guard is verified before anything that could mutate is pressed.
+// Live (default): your token and real notifications. Mutating API calls are blocked twice: at the
+// network layer every non-GET request to api.github.com except GraphQL queries is failed, and in the
+// inbox page a guard on the messages that ask the background to send a request records the
+// mutating ones instead of passing them on. The guard is verified before anything that could
+// mutate is pressed.
 // --fixtures[=scenario]: every API request (pages and background) is answered at the network layer by
 // the fake GitHub in tests/fake-github.mjs, and the checks are exact. No token needed (CI). The fake
 // also answers the two sign-in URLs, so these runs sign in with GitHub from the settings page too.
@@ -69,6 +71,9 @@ const prefs = {
   'toolkit.telemetry.reportingpolicy.firstRun': false,
   'ui.systemUsesDarkTheme': dark ? 1 : 0,
   'layout.css.prefers-color-scheme.content-override': dark ? 0 : 1,
+  // Fixtures: api.github.com resolves to this machine, so a request that some hook below missed
+  // fails instead of reaching GitHub with the test token. (Answered requests never look it up.)
+  ...(fixtures ? { 'network.dns.localDomains': 'api.github.com' } : {}),
 };
 writeFileSync(
   join(profile, 'user.js'),
@@ -134,14 +139,18 @@ const send = (method, params = {}) =>
   });
 
 await send('session.new', { capabilities: {} });
-const { extension } = await send('webExtension.install', { extensionData: { type: 'path', path: OUT } });
-step('extension installs as a temporary add-on', extension === EXT_ID, extension);
 
-// Network level, for every API request (pages and background) and the two sign-in URLs on
-// github.com (exactly those: the redirect tests below load real github.com pages):
+// Network level, for every API request and the two sign-in URLs on github.com (exactly those: the
+// redirect tests below load real github.com pages):
 //  - live: let API reads through, fail anything that could change data, and every sign-in request;
 //  - fixtures: answer everything from the fake GitHub (one shared state), so nothing reaches GitHub.
 // Sign-in polls every second here (GitHub: 5 s).
+//
+// Two hooks, because BiDi's network interception only sees requests of the browsing contexts it
+// knows (tabs and their frames). The extension's background page is none of those, and it sends
+// all of the inbox's API requests and renews the sign-in. So requests BiDi does not see are caught
+// in the parent process, by an observer installed below through BiDi's privileged ("chrome")
+// scope, before the extension is installed. Both hooks answer through decide().
 const netFake = fixtures ? createFakeGitHub({ now: fakeNow, scenario, clientId: CLIENT_ID, interval: 1 }) : null;
 const LOGIN_URLS = ['https://github.com/login/device/code', 'https://github.com/login/oauth/access_token'];
 const blocked = [];
@@ -153,6 +162,33 @@ let refreshDelay = 0;
 let failLists = false;
 /** GET /user requests (fixtures): the history asks whose a pasted token is; a sign-in never needs to. */
 let userLookups = 0;
+/** Requests answered (or passed or failed) by each hook: `page` through BiDi, `background` in the parent process. */
+const hooked = { page: 0, background: 0 };
+
+/**
+ * What the network layer does with one request: answer it (`{ status, headers, body }`), let it
+ * through ('continue', live reads only) or fail it as Firefox does offline ('fail'). `headers`
+ * are the request's, as an object.
+ */
+async function decide({ method, url, headers, body }) {
+  if (netFake) {
+    if (failLists && method === 'GET' && new URL(url).pathname === '/notifications') return 'fail';
+    if (method === 'GET' && url === 'https://api.github.com/user') userLookups++;
+    if (url.startsWith('https://api.github.com/')) {
+      apiAuth.push(Object.entries(headers).find(([k]) => k.toLowerCase() === 'authorization')?.[1] ?? '');
+    }
+    const r = netFake.handle(method, url, body, headers);
+    if (refreshDelay && /grant_type=refresh_token/.test(body ?? '')) await wait(refreshDelay);
+    return r;
+  }
+  const safe =
+    url.startsWith('https://api.github.com/') && (method === 'GET' || (method === 'POST' && url.endsWith('/graphql')));
+  if (safe) return 'continue';
+  blocked.push(`${method} ${url}`);
+  return 'fail';
+}
+
+// The page hook: BiDi's interception.
 await send('session.subscribe', { events: ['network.beforeRequestSent'] });
 // Request bodies (GraphQL queries) are only readable through a data collector.
 if (netFake) await send('network.addDataCollector', { dataTypes: ['request'], maxEncodedDataSize: 1_000_000 });
@@ -169,19 +205,14 @@ const requestBody = async (id) => {
 };
 handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
   if (!isBlocked) return;
-  if (netFake) {
-    if (failLists && request.method === 'GET' && new URL(request.url).pathname === '/notifications') {
-      await send('network.failRequest', { request: request.request });
-      return;
-    }
-    // A body-less PATCH/DELETE has no request data to collect.
-    const body = request.method === 'GET' ? null : await requestBody(request.request).catch(() => null);
-    if (request.method === 'GET' && request.url === 'https://api.github.com/user') userLookups++;
-    if (request.url.startsWith('https://api.github.com/')) {
-      apiAuth.push(request.headers.find((h) => h.name.toLowerCase() === 'authorization')?.value.value ?? '');
-    }
-    const r = netFake.handle(request.method, request.url, body, request.headers);
-    if (refreshDelay && /grant_type=refresh_token/.test(body ?? '')) await wait(refreshDelay);
+  hooked.page++;
+  // A body-less PATCH/DELETE has no request data to collect.
+  const body = netFake && request.method !== 'GET' ? await requestBody(request.request).catch(() => null) : null;
+  const headers = Object.fromEntries(request.headers.map((h) => [h.name, h.value?.value ?? '']));
+  const r = await decide({ method: request.method, url: request.url, headers, body });
+  if (r === 'continue') await send('network.continueRequest', { request: request.request });
+  else if (r === 'fail') await send('network.failRequest', { request: request.request });
+  else {
     await send('network.provideResponse', {
       request: request.request,
       statusCode: r.status,
@@ -189,17 +220,88 @@ handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
       headers: Object.entries(r.headers).map(([name, value]) => ({ name, value: { type: 'string', value } })),
       ...(r.body == null ? {} : { body: { type: 'string', value: r.body } }),
     });
-    return;
-  }
-  const safe =
-    request.url.startsWith('https://api.github.com/') &&
-    (request.method === 'GET' || (request.method === 'POST' && request.url.endsWith('/graphql')));
-  if (safe) await send('network.continueRequest', { request: request.request });
-  else {
-    blocked.push(`${request.method} ${request.url}`);
-    await send('network.failRequest', { request: request.request });
   }
 });
+
+// The background hook: an observer in the parent process (system privileges, which this throwaway
+// Firefox allows through MOZ_REMOTE_ALLOW_SYSTEM_ACCESS). It takes the requests to the same URLs
+// whose browsing context BiDi doesn't know (it asks BiDi's own registry, so the two hooks never
+// both take one), holds each before it connects, and hands it to decide() over a BiDi channel; the
+// answer replaces the response the way BiDi's provideResponse does, so nothing goes out.
+const chromeContext = (await send('browsingContext.getTree', { 'moz:scope': 'chrome' })).contexts[0]?.context;
+assert.ok(chromeContext, 'no privileged (chrome) browsing context: is MOZ_REMOTE_ALLOW_SYSTEM_ACCESS set?');
+const inChrome = (fn, args = []) =>
+  send('script.callFunction', {
+    target: { context: chromeContext },
+    functionDeclaration: fn,
+    arguments: args,
+    awaitPromise: false,
+  });
+await send('session.subscribe', { events: ['script.message'] });
+handlers.set('script.message', async ({ channel, data }) => {
+  if (channel !== 'ghni-net') return;
+  const { id, method, url, headers, body } = JSON.parse(data.value);
+  hooked.background++;
+  const r = await decide({ method, url, headers, body });
+  const value = r === 'continue' || r === 'fail' ? { action: r } : { action: 'answer', ...r };
+  await inChrome('(id, r) => window.__ghniNet.settle(id, JSON.parse(r))', [
+    { type: 'number', value: id },
+    { type: 'string', value: JSON.stringify(value) },
+  ]);
+});
+const installed = await inChrome(
+  `(emit, loginUrls) => {
+    const { NetworkHelper } = ChromeUtils.importESModule('resource://devtools/shared/network-observer/NetworkHelper.sys.mjs');
+    const { NavigableManager } = ChromeUtils.importESModule('chrome://remote/content/shared/NavigableManager.sys.mjs');
+    const held = new Map();
+    let next = 0;
+    const settle = (id, r) => {
+      const channel = held.get(id);
+      held.delete(id);
+      if (!channel) return;
+      if (r.action === 'fail') {
+        // As BiDi's failRequest does it: fetch() rejects as it does offline.
+        channel.resume();
+        channel.cancel(Cr.NS_ERROR_ABORT);
+        return;
+      }
+      if (r.action === 'answer') {
+        const res = Cc['@mozilla.org/network/replaced-http-response;1'].createInstance(Ci.nsIReplacedHttpResponse);
+        res.responseStatus = r.status;
+        res.responseStatusText = r.status < 300 ? 'OK' : 'Error';
+        for (const [name, value] of Object.entries(r.headers ?? {})) res.setResponseHeader(name, String(value), true);
+        res.responseBody = r.body ?? '';
+        channel.QueryInterface(Ci.nsIHttpChannelInternal).setResponseOverride(res);
+      }
+      channel.resume();
+    };
+    const observe = (subject) => {
+      const channel = subject.QueryInterface(Ci.nsIHttpChannel);
+      const url = channel.URI.spec;
+      if (!url.startsWith('https://api.github.com/') && !loginUrls.includes(url)) return;
+      const context = BrowsingContext.get(channel.loadInfo.browsingContextID);
+      if (NavigableManager.getBrowsingContextById(NavigableManager.getIdForBrowsingContext(context))) return;
+      const headers = {};
+      channel.visitRequestHeaders({ visitHeader: (name, value) => (headers[name] = value) });
+      const body = NetworkHelper.readPostDataFromRequest(channel, 'UTF-8')?.data ?? null;
+      const id = ++next;
+      held.set(id, channel);
+      channel.suspend();
+      emit(JSON.stringify({ id, method: channel.requestMethod, url, headers, body }));
+    };
+    Services.obs.addObserver(observe, 'http-on-before-connect');
+    window.__ghniNet = { settle };
+    return true;
+  }`,
+  [
+    { type: 'channel', value: { channel: 'ghni-net' } },
+    { type: 'array', value: LOGIN_URLS.map((value) => ({ type: 'string', value })) },
+  ],
+);
+assert.equal(installed.result?.value, true, `the background hook did not install: ${JSON.stringify(installed)}`);
+
+const { extension } = await send('webExtension.install', { extensionData: { type: 'path', path: OUT } });
+step('extension installs as a temporary add-on', extension === EXT_ID, extension);
 
 // BiDi may not navigate a tab to moz-extension:// directly. The background script opens the
 // options page on first install (no token yet), so attach to that tab and move between extension
@@ -502,22 +604,28 @@ const openedKeys = async () =>
   );
 
 await goExt('inbox.html');
-// In-page guard (second layer): record mutating API calls instead of sending them. With fixtures
-// they are recorded and then passed on to the fake GitHub (the network layer answers every request
-// there), so what the inbox does round-trips like it would against GitHub.
+// In-page guard (second layer): record mutating API calls instead of sending them. The inbox has no
+// token: it asks the background to send each request with a runtime message (src/lib/api-relay.ts),
+// so that is where the guard sits. Live, a mutating one is answered here, as GitHub answers a
+// mark-read (205), and never reaches the background. With fixtures it is recorded and then passed
+// on, so what the inbox does round-trips through the background to the fake GitHub.
 const mutationGuard = `(() => {
-  const real = window.fetch.bind(window);
+  const real = browser.runtime.sendMessage.bind(browser.runtime);
   window.__mutations = [];
-  window.fetch = (url, opts = {}) => {
-    const m = opts.method ?? 'GET';
-    if (m === 'GET' || String(url).endsWith('/graphql')) return real(url, opts);
-    window.__mutations.push(m + ' ' + String(url).replace('https://api.github.com', '') + (opts.body ? ' ' + opts.body : ''));
-    return ${fixtures} ? real(url, opts) : Promise.resolve(new Response(null, { status: 205 }));
+  browser.runtime.sendMessage = (message) => {
+    if (message?.type !== 'github-api') return real(message);
+    const path = String(message.path).replace('https://api.github.com', '');
+    if (message.method === 'GET' || path.split('?')[0] === '/graphql') return real(message);
+    window.__mutations.push(message.method + ' ' + path + (message.body === undefined ? '' : ' ' + JSON.stringify(message.body)));
+    return ${fixtures} ? real(message) : Promise.resolve({ ok: true, status: 205, statusText: 'Reset Content', headers: [], body: '' });
   };
   return true;
 })()`;
 await evaluate(mutationGuard);
-await evaluate(`fetch('https://api.github.com/guard-check', { method: 'PATCH' })`);
+// Refused by the background (no such route) when passed on with fixtures; never sent either way.
+await evaluate(
+  `browser.runtime.sendMessage({ type: 'github-api', account: '', method: 'PATCH', path: '/guard-check' }).then(() => true)`,
+);
 step('mutation guard active before interacting', await evaluate(`window.__mutations.includes('PATCH /guard-check')`));
 
 step('rows render', await until(`document.querySelectorAll('[data-row]').length > 0`));
@@ -827,10 +935,9 @@ if (legacyOpened) {
   step('...and is forgotten', !(await openedKeys()).includes(`opened:${x}`));
 
   // The second tab is in the background: hidden, so it doesn't poll. The background's badge poll
-  // tells it when the unread list has changed (`unread-changed`). Sent from this page here: the
-  // background's own requests don't pass through the fake (BiDi doesn't see them), so its poll
-  // can't find anything; tests/unit.mjs covers that half (pollUnread).
-  const unreadChanged = () => evaluate(`browser.runtime.sendMessage({ type: 'unread-changed' }).then(() => true)`);
+  // tells it when the unread list has changed (`unread-changed`). This page asks the background for
+  // a poll now (what its alarm does every few minutes), against the fake like everything else.
+  const unreadChanged = () => evaluate(`browser.runtime.sendMessage({ type: 'poll' }).then(() => true)`);
   const listed2 = JSON.parse(
     await in2(`JSON.stringify([...document.querySelectorAll('[data-row]')].map((r) => r.dataset.row))`),
   );
@@ -1561,6 +1668,14 @@ for (let i = 0; i < 50 && !prefsShown; i++, await wait(200)) {
 step('about:addons shows the settings under Preferences', prefsShown);
 await wait(1500);
 console.log(`  screenshot: ${await screenshot('addons-preferences')}`);
+
+// The inbox's requests are the background's: they must have come through the second hook, or
+// they went out to GitHub unseen.
+step(
+  "the background's requests went through the network hook too",
+  hooked.background > 0,
+  `${hooked.page} from pages, ${hooked.background} from the background`,
+);
 
 console.log(
   fixtures

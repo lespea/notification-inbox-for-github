@@ -68,6 +68,15 @@ A replacement for `github.com/notifications` built on the GitHub API:
   private windows (or anywhere once it is set to never remember history), so the extension is signed
   out there. The access token (or pasted token) is sent only to `api.github.com`; the API client
   refuses any other origin.
+- **Who talks to GitHub.** The inbox never holds a token. It asks the extension's background to send
+  each API request, and the background sends only the requests the inbox makes (listing and reading
+  notifications, marking them read or done, unsubscribing, whose a pasted token is, a release or
+  commit behind a notification, and GraphQL queries that only read), with no request header but
+  `If-None-Match`, for the account in use only. It answers with GitHub's status, the response
+  headers the inbox reads and the body; never the token. What the inbox knows of the account is its
+  login (for a sign-in), its scopes, and an identifier that holds no secret (for a pasted token, a
+  SHA-256 of it). The settings page, which handles tokens by its nature, talks to GitHub itself, as
+  does the background's badge poll.
 - **Sign-in.** Signing in and renewing talk to exactly two URLs, `github.com/login/device/code` and
   `github.com/login/oauth/access_token`, which receive the app's client ID, the scopes asked for,
   the code of a sign-in in progress and the refresh token, and never the access token.
@@ -123,9 +132,10 @@ used.)
   place, `src/lib/oauth.ts`.
 - GitHub hands out an **access token that expires after 8 hours** and a **refresh token** that
   renews it. The extension renews a few minutes before expiry, or when GitHub answers 401, from
-  whichever page needs it first (an inbox tab, the settings page or the background badge poll).
-  Refresh tokens are single-use, so a renewal runs under a lock shared by all of the extension's
-  pages (Web Locks), re-reads storage inside it and stores the new pair before letting go.
+  whichever context needs it first: the background (for its badge poll and for the inbox's requests,
+  which it sends) or the settings page. Refresh tokens are single-use, so a renewal runs under a
+  lock shared by all of the extension's pages (Web Locks), re-reads storage inside it and stores the
+  new pair before letting go.
 - A refresh token lapses after **six months without use**. As long as Firefox runs now and then with
   this profile, the badge poll keeps renewing it; a profile left unused longer has to sign in again.
   So does one where you revoked the app on GitHub: the inbox then says "Sign in again" and the
@@ -155,13 +165,16 @@ src/
   entrypoints/      background.ts, content.ts (github.com redirect), inbox/, options/
   components/       RepoGroup, Row, BulkBar, Chips, TypeIcon, HelpDialog, SignIn, HistoryView,
                     HistoryRow, RepoPicker (combobox), HistorySettings
-  lib/              api.ts (REST/GraphQL client), oauth.ts (sign-in: the two login URLs), auth.ts +
-                    session.ts (which credential, token renewal), credential-store.ts (where the
-                    tokens are kept), enrich.ts, inbox.svelte.ts (state + actions), history.ts
-                    (IndexedDB store), recorder.ts, history-view.svelte.ts, …
+  lib/              api.ts (REST/GraphQL client), api-relay.ts (what the background sends for the
+                    inbox, which holds no token) + inbox-api.ts, oauth.ts (sign-in: the two login
+                    URLs), auth.ts + session.ts (which credential, token renewal),
+                    credential-store.ts (where the tokens are kept), enrich.ts, inbox.svelte.ts
+                    (state + actions), history.ts (IndexedDB store), recorder.ts,
+                    history-view.svelte.ts, …
 public/icon.svg
 scripts/lint-addon.sh   Mozilla add-on lint with a two-entry allowlist (see the script)
 tests/unit.mjs          unit tests: API client, sign-in and token renewal, URL helpers (no build, no network)
+tests/relay.unit.mjs    unit tests: what the background sends for the inbox, and what it refuses
 tests/history.unit.mjs  unit tests for the history store and recorder (on fake-indexeddb)
 tests/credentials.unit.mjs  unit tests for the credentials database (on fake-indexeddb)
 tests/smoke.mjs         fast headless-DOM test of the built inbox against live data
@@ -191,7 +204,7 @@ just lint      # build + svelte-check + biome + Mozilla add-on linter (strict)
 just fmt       # format everything: biome (code, CSS, HTML, JSON, YAML, Markdown), shfmt, taplo, just
 just smoke     # fast headless-DOM test against your real notifications
 just e2e       # real headless Firefox Developer Edition test + screenshots (--dark, --read, --dev-build)
-just unit      # unit tests for the API client, sign-in and renewal, URL helpers and history store
+just unit      # unit tests for the API client and its relay, sign-in and renewal, URL helpers, history
 just ci        # everything CI runs: lint, zips, reproducible rebuild, tests against a fake GitHub
 just xpi       # unsigned .xpi in dist/ for a permanent Developer Edition install
 just zip       # extension + AMO source zip, then a check that neither contains secrets
@@ -247,9 +260,12 @@ the `gh` CLI's token, which carries far more scopes than a test browser should h
 cap). It mirrors GitHub's GraphQL fragment and variable validation, and the `no-discussions`
 scenario covers the batch with no Discussion fragment, which once turned every state icon grey. It
 also fakes the two sign-in URLs: device codes a test approves, denies or expires, expiring access
-tokens, and single-use refresh tokens. In Firefox the fake answers at the network layer (WebDriver
-BiDi), so the pages and the background share it; the Firefox run signs in from the settings page,
-renews an expired token with three inbox tabs open (exactly one refresh), and checks the
+tokens, and single-use refresh tokens. In Firefox the fake answers at the network layer, so the
+pages and the background share it: WebDriver BiDi's interception for the pages, and for the
+background (which sends the inbox's requests, and which BiDi doesn't see) an observer the test
+installs in the browser's parent process. The smoke run loads the built background beside the inbox
+page and fakes GitHub at the background's `fetch()`. The Firefox run signs in from the settings
+page, renews an expired token with three inbox tabs open (exactly one refresh), and checks the
 refused-refresh, change-of-scopes and sign-out paths. Live runs use a personal access token and
 never sign in (the sign-in URLs are failed at the network layer).
 
@@ -261,8 +277,8 @@ never sign in (the sign-in URLs are failed at the network layer).
 - **lint + release**: `just zip` (lint, zips, secret check) and `just reproducible` (rebuild from
   the AMO source zip in a clean directory and require byte-identical output); the zips are uploaded
   as an artifact.
-- **unit + smoke**: `just unit` (API client, sign-in and renewal, URL helpers, history store) and
-  `just smoke-fixtures` (all workflows and scenarios).
+- **unit + smoke**: `just unit` (API client and its relay, sign-in and renewal, URL helpers, history
+  store) and `just smoke-fixtures` (all workflows and scenarios).
 - **e2e**: `just e2e-fixtures` on Firefox release and Developer Edition, light and dark, with
   screenshots uploaded as artifacts.
 
