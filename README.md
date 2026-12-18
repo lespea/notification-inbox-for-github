@@ -165,7 +165,7 @@ with `fnox set`.
   `just e2e` use (`$GITHUB_TOKEN` overrides it; with neither they stop). They never borrow the `gh`
   CLI's token, which has far more scopes than a test browser should hold.
 - `API_JWT_ISSUER`, `API_JWT_SECRET`: the AMO keys, decrypted only for the signing step of
-  `just publish` / `just sign-unlisted`.
+  `just   publish` / `just sign-unlisted`.
 
 The token only goes into **dev** builds, where it sits in plain text (so `.output/` and
 `.dev-profile/` are made mode 700). Release builds compile it to `""`, and `just zip` fails if a

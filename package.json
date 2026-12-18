@@ -3,12 +3,12 @@
   "version": "0.3.1",
   "private": true,
   "description": "Firefox extension: fast, repo-grouped GitHub notifications inbox",
-  "license": "MIT",
-  "type": "module",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/lespea/notification-inbox-for-github.git"
   },
+  "license": "MIT",
+  "type": "module",
   "scripts": {
     "postinstall": "wxt prepare"
   },

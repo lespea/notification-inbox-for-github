@@ -44,6 +44,7 @@ lint: build fmt-check
 # shfmt (scripts), taplo (TOML), just (justfile)
 fmt:
     {{ pnpm }} exec biome check --write .
+    dprint fmt
     mise exec -- shfmt -w scripts
     mise exec -- taplo fmt --config .taplo.toml --colors never
     just --fmt --unstable

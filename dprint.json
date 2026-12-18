@@ -1,0 +1,20 @@
+{
+  "json": {},
+  "markdown": {
+    "lineWidth": 100,
+    "textWrap": "always",
+    "emphasisKind": "asterisks",
+    "strongKind": "asterisks",
+    "list.unorderedMarker": "dashes"
+  },
+  "toml": {},
+  "newLineKind": "lf",
+  "excludes": [
+    "**/*-lock.json",
+    "target/**",
+    "generated_quadlets/**",
+    "src/containers/seccomp/podman-default.json",
+    "tmp/**"
+  ],
+  "plugins": ["npm:@dprint/json@0.26.0", "npm:@dprint/markdown@0.29.1", "npm:@dprint/toml@0.10.0"]
+}
