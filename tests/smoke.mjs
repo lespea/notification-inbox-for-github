@@ -1363,6 +1363,7 @@ if (fake) {
       $$('[data-undo]').length === 1,
     `${before} rows shown, ${markedDone()} requests; ${toastTexts().join(' | ')}`,
   );
+  step('(nothing listed: no row is focused)', !$('[data-focused]'));
   await press('u');
   const resubscribed = () => mutations.slice(from).filter((m) => m.endsWith('/subscription {"ignored":false}'));
   step(
@@ -1372,6 +1373,7 @@ if (fake) {
       !$('[data-undo]'),
     `${rows().length} rows; ${resubscribed().join(' | ')}`,
   );
+  step('rows put back into an empty list: the top one is focused', $('[data-focused]') === rows()[0]);
 }
 
 // Done while a refresh runs. The DELETEs are held open: a refresh meanwhile must not list the rows
@@ -1689,6 +1691,47 @@ if (fake) {
     toastTexts().join(' | '),
   );
   await setFilter('');
+}
+
+// A batch that comes into an empty list: its top row is focused, as on the first load, so the keys
+// work straight away. Last: it empties the inbox once more.
+if (fake) {
+  await until(() => !$('.animate-spin') && !$('[data-saving]'));
+  await dismissUndo();
+  await press('Escape');
+  $('input[type=search]').value = '';
+  $('input[type=search]').dispatchEvent(new Event('input', { bubbles: true }));
+  await wait(20);
+  await press('A');
+  await wait(20);
+  $('dialog[data-confirm][open] [data-confirm-ok]')?.click(); // above the threshold it asks first
+  step('(the inbox is empty again, nothing focused)', (await until(() => rows().length === 0)) && !$('[data-focused]'));
+  await until(() => !$('[data-saving]'));
+  const template = fake.threads.find((t) => t.subject.type === 'Issue');
+  for (const [i, k] of ['x', 'y', 'z'].entries()) {
+    const id = String(9901 + i);
+    const t = {
+      ...structuredClone(template),
+      id,
+      unread: true,
+      done: false,
+      updated_at: new Date(Date.now() + 60_000 + i).toISOString(),
+      last_read_at: null,
+      url: `https://api.github.com/notifications/threads/${id}`,
+      subscription_url: `https://api.github.com/notifications/threads/${id}/subscription`,
+    };
+    t.subject.title = `Arrived ${k}`;
+    fake.threads.push(t);
+  }
+  await refresh();
+  step(
+    'a batch arriving in an empty inbox: its top row is focused',
+    rows().length === 3 && $('[data-focused]') === rows()[0],
+    `${rows().length} rows`,
+  );
+  await press('j');
+  await refresh();
+  step('...and a later refresh leaves the focus where it was moved to', $('[data-focused]') === rows()[1]);
 }
 
 console.log('\nintercepted (not sent):');

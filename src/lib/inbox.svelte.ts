@@ -416,8 +416,7 @@ class Inbox {
       if (prevFocus && !(prevFocus in next)) {
         this.focusId = prevIdx >= 0 ? (this.nav[Math.min(prevIdx, this.nav.length - 1)] ?? null) : null;
       }
-      // First load: focus the top row so j/k/e/E/Enter work straight away.
-      if (!this.lastFetch && !this.focusId && this.nav.length) this.setFocus(this.nav[0], false);
+      this.#focusTop();
       this.lastFetch = Date.now();
       this.notice = truncated
         ? { text: `Showing the first ${items.length} notifications (page limit reached).` }
@@ -559,6 +558,15 @@ class Inbox {
     if (scroll && id) {
       tick().then(() => document.querySelector(`[data-row="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }));
     }
+  }
+
+  /**
+   * Rows, and none of them focused: focus the top one, so j/k/e/E/Enter work straight away. That is
+   * the first load, and just as much a list that was empty (or lost its focused row) when a batch
+   * came in or rows were put back. A focus there already is left where it is.
+   */
+  #focusTop() {
+    if (!this.focusId && this.nav.length) this.setFocus(this.nav[0], false);
   }
 
   moveFocus(delta: number) {
@@ -921,6 +929,7 @@ class Inbox {
     this.#keep(ids);
     // GitHub marked them read along with done.
     for (const n of threads) if (!(n.id in this.items)) this.items[n.id] = { ...n, unread: false };
+    this.#focusTop();
     this.#pushBadge();
     let failedSub: Thread[] = [];
     if (resubscribe.length) {
@@ -982,6 +991,7 @@ class Inbox {
     if (gh !== this.#gh) return false;
     this.#keep([id]);
     this.items[id] = n;
+    this.#focusTop();
     this.#pushBadge();
     this.toast('Restored to the inbox');
     return true;
