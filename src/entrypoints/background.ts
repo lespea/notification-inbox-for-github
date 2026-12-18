@@ -13,6 +13,7 @@ const ALARM = 'poll';
  */
 const LAST_POLL = 'lastPoll';
 
+// biome-ignore format: one variant per line reads better than a packed union
 type Message =
   | { type: 'open-inbox'; newTab?: boolean; replace?: boolean }
   | { type: 'badge'; count: number }

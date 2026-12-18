@@ -35,6 +35,7 @@ export type Toast = { id: number; msg: string; kind: 'info' | 'error' };
 export type Undo = { msg: string; done: Thread[]; unsubscribed: Thread[]; gh: GitHub };
 
 /** A thread's peek: on its way, here (null: nothing to show for it; `at`: when it was fetched), or failed. */
+// biome-ignore format: one variant per line reads better than a packed union
 export type PeekState =
   | { status: 'loading' }
   | { status: 'ready'; peek: Peek | null; at: number }

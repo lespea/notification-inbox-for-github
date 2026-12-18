@@ -4,14 +4,7 @@ import type { components } from '@octokit/openapi-types';
 export type Thread = components['schemas']['thread'];
 
 export type SubjectState =
-  | 'open'
-  | 'closed'
-  | 'merged'
-  | 'draft'
-  | 'completed'
-  | 'not_planned'
-  | 'answered'
-  | 'release';
+  'open' | 'closed' | 'merged' | 'draft' | 'completed' | 'not_planned' | 'answered' | 'release';
 
 /** Something that happened on a thread: who did what, and (when asked for) what it says. */
 export interface Activity {
