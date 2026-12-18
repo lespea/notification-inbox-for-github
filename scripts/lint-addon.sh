@@ -13,6 +13,9 @@
 #   KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION for data_collection_permissions: the manifest
 #   has no gecko_android key, so the add-on is only offered on desktop Firefox. The linter still
 #   applies gecko's strict_min_version to Android and notes that this key needs a newer one there.
+#
+# Also checks amo-metadata.json against AMO's length limits, which `web-ext sign` only reports by
+# failing the submission. It ships in the source zip, so it has to be right before the release.
 set -euo pipefail
 
 dir="${1:?usage: lint-addon.sh <built-extension-dir>}"
@@ -32,6 +35,15 @@ problems="$(jq -r "
   | map(select($allowed | not))
   | .[] | \"\(.level): \(.code) \(.file // \"-\"):\(.line // \"-\") \(.message)\"
 " <<<"$json")"
+
+# AMO's field limits (characters): summary 250, approval notes 3000.
+metadata="$(jq -r '
+  [["summary", (.summary // {} | to_entries[] | .value), 250],
+   ["version.approval_notes", (.version.approval_notes // ""), 3000]]
+  | .[] | select((.[1] | length) > .[2])
+  | "error: amo-metadata.json \(.[0]) is \(.[1] | length) characters (AMO allows \(.[2]))"
+' amo-metadata.json)"
+problems="$(printf '%s\n%s' "$problems" "$metadata" | sed '/^$/d')"
 
 if [[ -n "$problems" ]]; then
   echo "$problems"
