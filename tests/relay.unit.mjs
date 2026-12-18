@@ -390,7 +390,6 @@ test('the account summary: an id that changes with the account, and no token any
   const s = await accountSummary(pat, sha256);
   assert.equal(s.kind, 'pat');
   assert.equal(s.id, `pat:${await sha256('ghp_secret-one')}`);
-  assert.equal(s.tokenHash, await sha256('ghp_secret-one'));
   assert.ok(!JSON.stringify(s).includes('secret-one'));
   assert.notEqual((await accountSummary({ kind: 'pat', token: 'ghp_secret-two' }, sha256)).id, s.id);
   await assert.rejects(

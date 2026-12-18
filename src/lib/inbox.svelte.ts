@@ -6,9 +6,8 @@ import { ApiError, type GitHub, pollDue, runPool } from './api';
 import type { AccountSummary } from './auth';
 import { Enricher, infoKey } from './enrich';
 import { fetchInbox } from './fetch-inbox';
-import { accountInUse, githubFor } from './inbox-api';
+import { accountInUse, githubFor, recorder } from './inbox-api';
 import { fetchPeek, type Peek } from './peek';
-import { recorder } from './recorder';
 import {
   addOpened,
   addRestored,
@@ -297,22 +296,10 @@ class Inbox {
       }
       this.load(true); // queued behind a load already in flight, whose result is now stale
     }
-    const gh = this.#gh;
-    // History is filed under the account: a sign-in's login as it is, a pasted token's looked up.
-    recorder.configure({
-      enabled: s.historyEnabled,
-      identity:
-        account?.kind === 'oauth'
-          ? { kind: 'login', login: account.login }
-          : account
-            ? { kind: 'token', hash: account.tokenHash }
-            : null,
-      days: s.historyDays,
-      login: async () => {
-        if (!gh) throw new Error('no token');
-        return (await gh.user()).login;
-      },
-    });
+    // The background files the history under this account's login, and keeps it only while the
+    // setting is on. Every message names the account, so the background refuses what no longer
+    // applies; with the setting off nothing is sent.
+    recorder.configure({ enabled: s.historyEnabled, account });
     if (first || s.pollMinutes !== prev.pollMinutes) {
       clearInterval(this.#pollTimer);
       this.#pollTimer = setInterval(() => this.#poll(), Math.max(1, s.pollMinutes) * 60_000);

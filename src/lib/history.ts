@@ -401,10 +401,10 @@ export function pruneHistory(
 }
 
 /**
- * Retention on its own, for the background: the inbox prunes as it records, but with no inbox open
- * (or signed out, when the inbox fetches nothing) only this keeps "kept for N days" true. Opens the
- * database for this alone and closes it again, so the event page holds no connection while it is
- * suspended. With the history off it does nothing and opens nothing (turning it off deleted it all).
+ * Retention on its own, for the background's daily alarm: HistoryService prunes as the inbox
+ * records, but with no inbox open (or signed out, when the inbox fetches nothing) only this keeps
+ * "kept for N days" true. Opens the database for this alone and closes it again, so a wake-up for
+ * the alarm leaves no connection behind. With the history off it does nothing and opens nothing (turning it off deleted it all).
  * Resolves to how many were deleted; rejects where the database can't be opened.
  */
 export async function pruneStoredHistory(

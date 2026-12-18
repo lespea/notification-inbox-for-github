@@ -3,7 +3,9 @@ import { defineBackground } from 'wxt/utils/define-background';
 import { ApiError, GitHub, type LastPoll, pollUnread, type Transport, tokenTransport } from '../lib/api';
 import { ACCOUNT_MESSAGE, API_MESSAGE, serveApiMessage } from '../lib/api-relay';
 import { ACCOUNT_CHANGED, accountKey, accountSummary } from '../lib/auth';
-import { pruneStoredHistory, sha256 } from '../lib/history';
+import { openHistory, pruneStoredHistory, sha256 } from '../lib/history';
+import { HISTORY_MESSAGE } from '../lib/history-relay';
+import { type HistoryAccount, HistoryService } from '../lib/history-service';
 import { getAccountSummary, getCredential, onCredentialsChanged, savePat, tokenSource } from '../lib/session';
 import { getSettings, inboxUrl, openSettingsTab } from '../lib/settings';
 
@@ -21,6 +23,11 @@ const PRUNE_MINUTES = 24 * 60;
  * nothing after a restart.
  */
 const LAST_POLL = 'lastPoll';
+/**
+ * storage.session key: when the history's retention last ran for an inbox (HistoryService), which
+ * has to outlive this page being suspended between an inbox's requests.
+ */
+const PRUNED_AT = 'historyPrunedAt';
 
 // biome-ignore format: one variant per line reads better than a packed union
 type Message =
@@ -28,7 +35,8 @@ type Message =
   | { type: 'badge'; count: number }
   | { type: 'poll' }
   | { type: typeof API_MESSAGE }
-  | { type: typeof ACCOUNT_MESSAGE };
+  | { type: typeof ACCOUNT_MESSAGE }
+  | { type: typeof HISTORY_MESSAGE };
 
 /**
  * `loadReplace` is Firefox-only (the load replaces the tab's current history entry instead of
@@ -64,7 +72,8 @@ async function ensurePruneAlarm() {
 
 /**
  * Apply the "keep for N days" setting (and the size cap) to the history, whether or not an inbox
- * tab ever opens: signed out, the inbox records nothing and so never prunes either.
+ * tab ever opens. The inbox's recording prunes as well (HistoryService), but with no inbox open, or
+ * signed out, nothing is recorded.
  */
 async function applyRetention() {
   try {
@@ -144,6 +153,67 @@ async function inboxTransport(account: string): Promise<Transport> {
   return tokenTransport(tokenSource({ account: accountKey(cred) }));
 }
 
+let historyDb: Promise<IDBDatabase | null> | null = null;
+
+/**
+ * The history database, opened once while this page is awake (a suspended page lets go of it).
+ * null where IndexedDB can't be opened (some private-browsing setups); asked again next time.
+ */
+function historyDatabase(): Promise<IDBDatabase | null> {
+  historyDb ??= openHistory().then(
+    (db) => {
+      const forget = () => {
+        historyDb = null;
+      };
+      // A later version upgrading the schema, or the browser closing it: the next request reopens.
+      db.onversionchange = () => {
+        db.close();
+        forget();
+      };
+      db.onclose = forget;
+      return db;
+    },
+    (e) => {
+      console.warn('history: unavailable, IndexedDB could not be opened', e);
+      historyDb = null;
+      return null;
+    },
+  );
+  return historyDb;
+}
+
+/**
+ * The account in use as the history needs it: a sign-in's login, or a pasted token's hash and how
+ * to ask GitHub whose it is. (The AccountSummary's id is what the inbox's requests name.)
+ */
+async function historyAccount(): Promise<HistoryAccount | null> {
+  const cred = await getCredential();
+  const summary = await accountSummary(cred, sha256);
+  if (!cred || !summary) return null;
+  if (cred.kind === 'oauth') return { id: summary.id, login: cred.oauth.login };
+  const tokenHash = await sha256(cred.token);
+  if (!tokenHash) return null;
+  return {
+    id: summary.id,
+    tokenHash,
+    // Tied to this token: should another credential be in use by the time it goes out, it fails.
+    // No waiting out rate limits in this suspendable page; the next request asks again.
+    lookUp: async () => (await new GitHub(tokenSource({ account: accountKey(cred) }), { retries: 0 }).user()).login,
+  };
+}
+
+const history = new HistoryService({
+  db: historyDatabase,
+  settings: getSettings,
+  account: historyAccount,
+  prunedAt: async () => {
+    const at = (await browser.storage.session.get(PRUNED_AT))[PRUNED_AT];
+    return typeof at === 'number' ? at : 0;
+  },
+  setPrunedAt: (ms) => browser.storage.session.set({ [PRUNED_AT]: ms }),
+  now: () => Date.now(),
+});
+
 /** Focus an existing inbox tab if there is one, otherwise open a new one. */
 async function openInbox() {
   try {
@@ -175,6 +245,11 @@ export default defineBackground(() => {
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.pollMinutes) ensureAlarm(true);
+    // Turned off: delete it all, after the inbox's writes already under way (those that come later
+    // find it off). The settings page deletes too; this catches what was in flight when it did.
+    if (changes.historyEnabled && changes.historyEnabled.newValue === false) {
+      history.clear().catch((e) => console.warn('history: could not delete the history', e));
+    }
   });
   // Signed in or out, a token saved or removed, or the sign-in was renewed or has lapsed.
   onCredentialsChanged(() => poll({ fresh: true }));
@@ -213,6 +288,10 @@ export default defineBackground(() => {
         return serveApiMessage(raw, inboxTransport);
       case ACCOUNT_MESSAGE:
         return getAccountSummary();
+      // The inbox's reads and writes of its history: the same senders, the same reasoning, and the
+      // background decides whose history it is and whether there is one (HistoryService).
+      case HISTORY_MESSAGE:
+        return history.serve(raw);
     }
   });
 

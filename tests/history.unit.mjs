@@ -1,5 +1,6 @@
-// Unit tests for the notification history store (src/lib/history.ts) and the recorder that files
-// what the inbox sees under an account (src/lib/recorder.ts): `just unit`.
+// Unit tests for the notification history store (src/lib/history.ts), the background's service that
+// reads and writes it for the inbox (history-service.ts, with the checks in history-relay.ts), and
+// the inbox's recorder that sends it what the inbox sees (recorder.ts): `just unit`.
 //
 // The source is imported as it is (Node strips the types). Node has no IndexedDB, so fake-indexeddb
 // stands in for it: every test gets a database of its own from a fresh IDBFactory. The real
@@ -30,6 +31,8 @@ import {
   repoOptions,
   sha256,
 } from '../src/lib/history.ts';
+import { checkHistoryMessage, HistoryRefused, MAX_BATCH } from '../src/lib/history-relay.ts';
+import { HistoryService } from '../src/lib/history-service.ts';
 import { Recorder } from '../src/lib/recorder.ts';
 
 const T0 = Date.UTC(2026, 10, 1, 12, 0, 0);
@@ -416,7 +419,7 @@ test('byRecent() and repoOptions(): most recently seen first', () => {
   assert.deepEqual(repoOptions([]), []);
 });
 
-// ---------------------------------------------------------------- the recorder: whose history it is
+// ---------------------------------------------------------------- the recorder and the background
 
 /** A thread as the API lists it. */
 const apiThread = (id, title = `Thread ${id}`) => ({
@@ -427,84 +430,353 @@ const apiThread = (id, title = `Thread ${id}`) => ({
   subject: { title, type: 'Issue', url: `https://api.github.com/repos/acme/rocket/issues/${id}` },
   repository: { full_name: 'acme/rocket', owner: { avatar_url: '' } },
 });
-/** A recorder on the shared (fake) IndexedDB, and a way to wait until its writes are done. */
-async function recorderUnderTest(config) {
-  const rec = new Recorder();
-  const lookups = [];
-  rec.configure({
-    enabled: true,
-    days: 365,
-    login: async () => {
-      lookups.push('GET /user');
-      return 'pat-user';
-    },
-    ...config,
-  });
-  const db = await rec.db();
-  /** The records of `account` once they number `n` (writes run in the background). */
-  const recordsOf = async (account, n) => {
-    for (let i = 0; i < 100; i++, await new Promise((r) => setTimeout(r, 5))) {
-      const rows = await loadHistory(db, account);
-      if (rows.length >= n) return rows;
-    }
-    return loadHistory(db, account);
-  };
-  return { rec, db, lookups, recordsOf };
-}
-const login = (name) => ({ kind: 'login', login: name });
+const signIn = (login) => ({
+  summary: {
+    kind: 'oauth',
+    id: `oauth:${login}`,
+    access: 'ok:notifications',
+    login,
+    scopes: ['notifications'],
+    invalid: false,
+  },
+  account: { id: `oauth:${login}`, login },
+});
 
-test('recorder: a sign-in files history under its login, without asking GitHub or hashing anything', async () => {
-  await clearHistory(await openHistory());
-  const { rec, db, lookups, recordsOf } = await recorderUnderTest({ identity: login('oauth-user') });
-  assert.equal(await rec.account(), 'oauth-user');
-  rec.seen([apiThread(9001)], () => ({}));
-  assert.deepEqual(
-    (await recordsOf('oauth-user', 1)).map((r) => r.id),
-    ['9001'],
-  );
-  // The access token is renewed every few hours: the identity stays the same login.
-  const before = rec.account();
-  rec.configure({ enabled: true, days: 365, identity: login('oauth-user'), login: async () => 'x' });
-  assert.equal(rec.account(), before, 'a renewal keeps the account (same lookup, nothing asked)');
+/**
+ * The inbox's recorder and the background's service, connected as the extension connects them:
+ * each message and answer is structured-cloned. `state` is the background's world: the account in
+ * use, the settings, the clock, and the GET /user requests a pasted token caused.
+ */
+async function historyWorld({ db: given, as = signIn('octocat'), enabled = true } = {}) {
+  const db = given ?? (await open());
+  const state = {
+    account: as.account,
+    settings: { historyEnabled: enabled, historyDays: 365 },
+    prunedAt: 0,
+    now: T0,
+    lookups: [],
+    messages: [],
+  };
+  const service = () =>
+    new HistoryService({
+      db: async () => db,
+      settings: async () => ({ ...state.settings }),
+      account: async () => state.account,
+      prunedAt: async () => state.prunedAt,
+      setPrunedAt: async (ms) => {
+        state.prunedAt = ms;
+      },
+      now: () => state.now,
+    });
+  const world = { db, state, background: service() };
+  /** A new background (the event page was suspended and woke up): nothing kept in memory. */
+  world.wake = () => {
+    world.background = service();
+  };
+  const send = async (m) => {
+    state.messages.push(m);
+    return structuredClone(await world.background.serve(structuredClone(m)));
+  };
+  world.recorder = (summary = as.summary, on = enabled) => {
+    const rec = new Recorder(send);
+    rec.configure({ enabled: on, account: summary });
+    return rec;
+  };
+  return world;
+}
+/** A pasted token: the summary the inbox gets, and what the background knows of it. */
+const pasted = (hash, state, login = 'pat-user') => ({
+  summary: { kind: 'pat', id: `pat:${hash}`, access: '' },
+  account: {
+    id: `pat:${hash}`,
+    tokenHash: hash,
+    lookUp: async () => {
+      state.lookups.push(hash);
+      return login;
+    },
+  },
+});
+const idsOf = (records) => records.map((r) => r.id).sort();
+
+test('recorder: a sign-in files history under its login, without asking GitHub', async () => {
+  const w = await historyWorld();
+  const rec = w.recorder();
   rec.seen([apiThread(9001), apiThread(9002)], () => ({}));
-  assert.equal((await recordsOf('oauth-user', 2)).length, 2);
-  // Another account signs in: its own history.
-  rec.configure({ enabled: true, days: 365, identity: login('someone-else'), login: async () => 'x' });
-  assert.equal(await rec.account(), 'someone-else');
-  rec.seen([apiThread(9003)], () => ({}));
-  assert.deepEqual(
-    (await recordsOf('someone-else', 1)).map((r) => r.id),
-    ['9003'],
-  );
-  assert.equal((await loadHistory(db, 'oauth-user')).length, 2);
-  assert.deepEqual(lookups, [], 'GitHub was never asked who the user is');
-  assert.equal(await cachedLogin(db, await sha256('oauth-user')), null, 'no login remembered under any hash');
-  // No credential: nothing is filed anywhere.
-  rec.configure({ enabled: true, days: 365, identity: null, login: async () => 'x' });
-  assert.equal(await rec.account(), null);
+  const read = await rec.load();
+  assert.equal(read.status, 'ready');
+  assert.equal(read.account, 'octocat');
+  assert.deepEqual(idsOf(read.records), ['9001', '9002']);
+  assert.deepEqual(w.state.lookups, []);
+  assert.equal(await cachedLogin(w.db, await sha256('octocat')), null, 'no login remembered under any hash');
+  // Another account signs in: its own history, and the old one's is not shown.
+  const other = signIn('someone-else');
+  w.state.account = other.account;
+  const rec2 = w.recorder(other.summary);
+  rec2.seen([apiThread(9003)], () => ({}));
+  assert.deepEqual(idsOf((await rec2.load()).records), ['9003']);
+  assert.equal((await loadHistory(w.db, 'octocat')).length, 2);
+});
+
+test('recorder: a request for an account no longer in use is refused, and nothing is written', async () => {
+  const w = await historyWorld();
+  const rec = w.recorder();
+  w.state.account = signIn('hubot').account; // signed in as someone else in the meantime
+  rec.seen([apiThread(9101)], () => ({}));
+  rec.stamp(['9101'], 'done');
+  assert.deepEqual(await rec.load(), { status: 'unavailable' });
+  assert.equal((await loadHistory(w.db, 'octocat')).length, 0);
+  assert.equal((await loadHistory(w.db, 'hubot')).length, 0);
+  // The page never says which login to write under: a message naming one is not even a field.
+  const reply = await w.background.serve({ type: 'history', account: 'oauth:hubot', op: 'load', login: 'octocat' });
+  assert.equal(reply.account, 'hubot');
 });
 
 test('recorder: a pasted token is looked up once and remembered by hash; another token is asked again', async () => {
-  await clearHistory(await openHistory());
-  // The recorder is given the token's hash (AccountSummary.tokenHash), never the token.
-  const [one, two] = await Promise.all([sha256('pat-one'), sha256('pat-two')]);
-  const { rec, db, lookups } = await recorderUnderTest({ identity: { kind: 'token', hash: one } });
-  assert.equal(await rec.account(), 'pat-user');
-  assert.equal(await rec.account(), 'pat-user');
-  assert.deepEqual(lookups, ['GET /user']);
-  assert.equal(await cachedLogin(db, one), 'pat-user');
-  // A fresh page (new recorder) with the same token: from the cache.
-  const again = await recorderUnderTest({ identity: { kind: 'token', hash: one } });
-  assert.equal(await again.rec.account(), 'pat-user');
-  assert.deepEqual(again.lookups, []);
-  rec.configure({
-    enabled: true,
-    days: 365,
-    identity: { kind: 'token', hash: two },
-    login: async () => 'other',
+  const db = await open();
+  const w = await historyWorld({ db });
+  const one = pasted('hash-one', w.state);
+  w.state.account = one.account;
+  const rec = w.recorder(one.summary);
+  // Several requests at once: still one GET /user (the background takes them one at a time).
+  rec.seen([apiThread(9201)], () => ({}));
+  rec.stamp(['9201'], 'opened');
+  rec.seen([apiThread(9202)], () => ({}));
+  assert.equal((await rec.load()).account, 'pat-user');
+  assert.deepEqual(w.state.lookups, ['hash-one']);
+  assert.equal(await cachedLogin(db, 'hash-one'), 'pat-user');
+  // The background was suspended and woke up, and a new inbox page: from the database.
+  w.wake();
+  assert.equal((await w.recorder(one.summary).load()).account, 'pat-user');
+  assert.deepEqual(w.state.lookups, ['hash-one']);
+  // Another token: asked again.
+  const two = pasted('hash-two', w.state, 'other');
+  w.state.account = two.account;
+  assert.equal((await w.recorder(two.summary).load()).account, 'other');
+  assert.deepEqual(w.state.lookups, ['hash-one', 'hash-two']);
+});
+
+test('recorder: GitHub could not be asked whose the token is: nothing filed, asked again next time', async () => {
+  const w = await historyWorld();
+  let fail = true;
+  w.state.account = {
+    id: 'pat:h',
+    tokenHash: 'h',
+    lookUp: async () => {
+      w.state.lookups.push('h');
+      if (fail) throw new Error('offline');
+      return 'pat-user';
+    },
+  };
+  const rec = w.recorder({ kind: 'pat', id: 'pat:h', access: '' });
+  rec.seen([apiThread(9301)], () => ({}));
+  assert.deepEqual(await rec.load(), { status: 'no-account' });
+  fail = false;
+  rec.seen([apiThread(9301)], () => ({}));
+  assert.deepEqual(idsOf((await rec.load()).records), ['9301']);
+  assert.equal(w.state.lookups.length, 3);
+});
+
+test('recorder: writes stay in order, and this page hears of each one stored', async () => {
+  const w = await historyWorld();
+  const rec = w.recorder();
+  let heard = 0;
+  rec.subscribe(() => heard++);
+  rec.seen([apiThread(9401)], () => ({}));
+  rec.enriched([apiThread(9401)], () => ({
+    url: 'https://github.com/acme/rocket/pull/9401',
+    author: 'alice',
+    state: 'merged',
+  }));
+  rec.stamp(['9401'], 'done');
+  const [r] = (await rec.load()).records;
+  assert.equal(r.url, 'https://github.com/acme/rocket/pull/9401');
+  assert.equal(r.author, 'alice');
+  assert.equal(r.state, 'merged');
+  assert.equal(r.doneAt, T0);
+  assert.equal(heard, 3);
+});
+
+test('recorder: a long list goes in batches, the first of them applying retention', async () => {
+  const w = await historyWorld();
+  const rec = w.recorder();
+  const threads = Array.from({ length: MAX_BATCH * 2 + 7 }, (_, i) => apiThread(20_000 + i));
+  let heard = 0;
+  rec.subscribe(() => heard++);
+  rec.seen(threads, () => ({}));
+  assert.equal((await rec.load()).records.length, threads.length);
+  assert.equal(heard, 1, 'subscribers hear of the list once');
+  const seenMessages = w.state.messages.filter((m) => m.op === 'seen');
+  assert.deepEqual(
+    seenMessages.map((m) => [m.sightings.length, m.start]),
+    [
+      [MAX_BATCH, true],
+      [MAX_BATCH, false],
+      [7, false],
+    ],
+  );
+});
+
+test('history off: nothing is written or read, whatever the page sends', async () => {
+  const w = await historyWorld({ enabled: true });
+  const rec = w.recorder();
+  w.state.settings.historyEnabled = false; // the page hasn't heard yet
+  rec.seen([apiThread(9501)], () => ({}));
+  assert.deepEqual(await rec.load(), { status: 'no-account' });
+  assert.equal((await loadHistory(w.db, 'octocat')).length, 0);
+  // A page that knows it is off sends nothing at all.
+  const before = w.state.messages.length;
+  w.recorder(undefined, false).seen([apiThread(9502)], () => ({}));
+  assert.equal(w.state.messages.length, before);
+});
+
+test('history turned off while a write is under way: the database ends up empty', async () => {
+  const w = await historyWorld();
+  const rec = w.recorder();
+  // The write gets past the setting (on) and then waits for the account: under way.
+  let release;
+  const gate = new Promise((r) => {
+    release = r;
   });
-  assert.equal(await rec.account(), 'other');
-  // Switching from the token to a sign-in of the same user: the login, as it is.
-  rec.configure({ enabled: true, days: 365, identity: login('pat-user'), login: async () => 'never' });
-  assert.equal(await rec.account(), 'pat-user');
+  const account = w.state.account;
+  let reached;
+  const underWay = new Promise((r) => {
+    reached = r;
+  });
+  w.state.account = undefined;
+  Object.defineProperty(w.state, 'account', {
+    get: () => {
+      reached();
+      return gate.then(() => account);
+    },
+  });
+  rec.seen(
+    Array.from({ length: 300 }, (_, i) => apiThread(30_000 + i)),
+    () => ({}),
+  );
+  await underWay;
+  // Now the setting goes off and the background is told (storage.onChanged); another write follows.
+  w.state.settings.historyEnabled = false;
+  const cleared = w.background.clear();
+  rec.seen([apiThread(30_999)], () => ({}));
+  release();
+  await cleared;
+  await rec.load();
+  assert.equal((await loadHistory(w.db, 'octocat')).length, 0);
+});
+
+test('retention: when an inbox page starts, then at most once a day, remembered across a suspension', async () => {
+  const w = await historyWorld();
+  w.state.settings.historyDays = 30;
+  // Seen 40 days ago, by an earlier version of the inbox.
+  await recordSeen(w.db, 'octocat', [seen({ id: '777' })], T0 - 40 * DAY_MS);
+  const rec = w.recorder();
+  rec.seen([apiThread(9601)], () => ({}));
+  assert.deepEqual(idsOf((await rec.load()).records), ['9601'], 'the first list of a page prunes');
+  assert.equal(w.state.prunedAt, T0);
+  await recordSeen(w.db, 'octocat', [seen({ id: '778' })], T0 - 40 * DAY_MS);
+  w.wake();
+  // Another page starting moments later (a reload): it ran just now.
+  w.state.now = T0 + 30_000;
+  const reloaded = w.recorder();
+  reloaded.seen([apiThread(9601)], () => ({}));
+  await reloaded.load();
+  // The same page's later lists, within the day.
+  w.state.now = T0 + 60 * 60_000;
+  rec.seen([apiThread(9601)], () => ({}));
+  assert.ok(idsOf((await rec.load()).records).includes('778'), 'not again within the day');
+  w.state.now = T0 + DAY_MS + 1;
+  rec.seen([apiThread(9601)], () => ({}));
+  assert.ok(!idsOf((await rec.load()).records).includes('778'), 'a day later it runs again');
+});
+
+// ---------------------------------------------------------------- what the background stores
+
+const msg = (op) => ({ type: 'history', account: 'oauth:octocat', ...op });
+const sighting = (over = {}) => ({ ...seen({ id: '4242' }), ...over });
+
+test('checkHistoryMessage(): refuses what is not well-formed', () => {
+  const refused = [
+    null,
+    'seen',
+    { ...msg({ op: 'load' }), type: 'github-api' },
+    { type: 'history', op: 'load' },
+    { type: 'history', account: 7, op: 'load' },
+    msg({ op: 'drop-everything' }),
+    msg({ op: 'stamp', ids: ['1'], stamp: 'deleted' }),
+    msg({ op: 'stamp', ids: ['../../x'], stamp: 'done' }),
+    msg({ op: 'stamp', ids: [1], stamp: 'done' }),
+    msg({ op: 'stamp', ids: '1', stamp: 'done' }),
+    msg({ op: 'stamp', ids: Array.from({ length: MAX_BATCH + 1 }, (_, i) => String(i + 1)), stamp: 'done' }),
+    msg({ op: 'seen', sightings: [sighting({ id: 'abc' })] }),
+    msg({ op: 'seen', sightings: [sighting({ title: 5 })] }),
+    msg({ op: 'seen', sightings: [sighting({ number: -1 })] }),
+    msg({ op: 'seen', sightings: [sighting({ number: 1.5 })] }),
+    msg({ op: 'seen', sightings: [sighting({ unread: 'yes' })] }),
+    msg({ op: 'seen', sightings: [sighting({ updatedAt: 'yesterday' })] }),
+    msg({ op: 'seen', sightings: [sighting({ repo: undefined })] }),
+    msg({ op: 'seen', sightings: [sighting({ author: {} })] }),
+    msg({ op: 'seen', sightings: [null] }),
+    msg({ op: 'seen', sightings: Array.from({ length: MAX_BATCH + 1 }, (_, i) => sighting({ id: String(i + 1) })) }),
+    msg({ op: 'info', patches: [{ id: '1', author: ['x'] }] }),
+    msg({ op: 'info', patches: [{ id: 'x' }] }),
+  ];
+  for (const raw of refused)
+    assert.throws(() => checkHistoryMessage(raw), HistoryRefused, JSON.stringify(raw)?.slice(0, 120));
+});
+
+test('checkHistoryMessage(): text is cut, URLs only on github.com, unknown states and extra fields dropped', () => {
+  const m = checkHistoryMessage(
+    msg({
+      op: 'seen',
+      sightings: [
+        sighting({
+          title: 'x'.repeat(5000),
+          author: 'a'.repeat(500),
+          url: 'javascript:alert(1)',
+          canonicalUrl: 'https://evil.example/acme/rocket/issues/1',
+          state: 'pwned',
+          account: 'someone-else',
+          firstSeen: 0,
+          doneAt: 1,
+        }),
+      ],
+      start: 'yes',
+    }),
+  );
+  const [s] = m.sightings;
+  assert.equal(s.title.length, 1024);
+  assert.equal(s.author.length, 200);
+  assert.equal(s.url, 'https://github.com/acme/rocket', "the repository's page instead");
+  assert.equal('canonicalUrl' in s, false);
+  assert.equal('state' in s, false);
+  assert.deepEqual(Object.keys(s).sort(), [
+    'author',
+    'id',
+    'number',
+    'reason',
+    'repo',
+    'title',
+    'type',
+    'unread',
+    'updatedAt',
+    'url',
+  ]);
+  assert.equal(m.start, false);
+  const p = checkHistoryMessage(
+    msg({ op: 'info', patches: [{ id: '1', url: 'https://github.com.evil.example/x', state: 'merged', extra: 1 }] }),
+  ).patches[0];
+  assert.deepEqual(p, { id: '1', state: 'merged' });
+  assert.deepEqual(checkHistoryMessage(msg({ op: 'load', extra: 1 })), {
+    type: 'history',
+    account: 'oauth:octocat',
+    op: 'load',
+  });
+});
+
+test('the background refuses a bad message without touching the database', async () => {
+  const w = await historyWorld();
+  const reply = await w.background.serve(msg({ op: 'stamp', ids: ['../../user'], stamp: 'done' }));
+  assert.equal(reply.ok, false);
+  assert.match(reply.error, /^Refused by the extension/);
+  assert.equal((await loadHistory(w.db, 'octocat')).length, 0);
 });

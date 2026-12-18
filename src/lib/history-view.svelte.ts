@@ -1,6 +1,6 @@
 // State of the History view in the inbox page: the current account's records, the filters, and
-// which row has the keyboard focus. The records come from IndexedDB (src/lib/history.ts) through
-// the recorder, and are filtered in memory (at most about 20,000 of them).
+// which row has the keyboard focus. The records come from IndexedDB (src/lib/history.ts), read by
+// the background for the recorder, and are filtered in memory (at most about 20,000 of them).
 import { tick } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { browser } from 'wxt/browser';
@@ -12,11 +12,10 @@ import {
   dispositionOf,
   filterRecords,
   type HistoryRecord,
-  loadHistory,
   repoOptions,
 } from './history';
 import { inbox } from './inbox.svelte';
-import { recorder } from './recorder';
+import { recorder } from './inbox-api';
 import { githubUrl, repoUrl } from './urls';
 
 /** The History view's address within the inbox page, and the mark on the history entry open() adds. */
@@ -102,23 +101,15 @@ class HistoryView {
   async load() {
     const seq = ++this.#seq;
     try {
-      const db = await recorder.db();
+      const read = await recorder.load();
       if (seq !== this.#seq) return;
-      if (!db) {
-        this.status = 'unavailable';
+      if (read.status !== 'ready') {
+        this.status = read.status;
+        if (read.status === 'no-account') this.records = [];
         return;
       }
-      const account = await recorder.account();
-      if (seq !== this.#seq) return;
-      if (!account) {
-        this.status = 'no-account';
-        this.records = [];
-        return;
-      }
-      const records = await loadHistory(db, account);
-      if (seq !== this.#seq) return;
-      this.account = account;
-      this.records = records.sort(byRecent);
+      this.account = read.account;
+      this.records = read.records.sort(byRecent);
       this.status = 'ready';
     } catch (e) {
       console.warn('history: could not read it', e);
@@ -163,7 +154,7 @@ class HistoryView {
 
   // ------------------------------------------------------------ rows
 
-  /** The record's github.com link (checked again here: it is API data, if stored by this page). */
+  /** The record's github.com link (checked again here: it is API data, checked when it was stored). */
   url(rec: HistoryRecord): string {
     return githubUrl(rec.url, repoUrl({ html_url: '', full_name: rec.repo }));
   }

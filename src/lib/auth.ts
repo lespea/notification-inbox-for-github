@@ -80,11 +80,10 @@ export function accessKey(cred: Credential | null): string {
  *           in use.
  *   access  accessKey(): changes when the same account signs in again with other scopes, or its
  *           sign-in lapses or comes back.
- *   tokenHash  The SHA-256 (hex) of a pasted token, under which the history remembers whose it is.
  */
 // biome-ignore format: one variant per line reads better than a packed union
 export type AccountSummary =
-  | { kind: 'pat'; id: string; access: string; tokenHash: string }
+  | { kind: 'pat'; id: string; access: string }
   | { kind: 'oauth'; id: string; access: string; login: string; scopes: string[]; invalid: boolean };
 
 /**
@@ -112,7 +111,7 @@ export async function accountSummary(
   // Without a hash there is no id that is safe to hand out, and an id shared by every token would
   // let one account's requests go out with another's.
   if (!tokenHash) throw new Error("Can't identify the personal access token: WebCrypto is unavailable");
-  return { kind: 'pat', id: `pat:${tokenHash}`, access, tokenHash };
+  return { kind: 'pat', id: `pat:${tokenHash}`, access };
 }
 
 /** Why a client tied to one account (SourceOptions.account, or an inbox's AccountSummary) refuses to send. */

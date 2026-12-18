@@ -1,57 +1,31 @@
-// Writes what the inbox sees and does into the history (src/lib/history.ts).
+// What the inbox sees and does, sent to the notification history (src/lib/history.ts), which the
+// extension's background keeps: the inbox never opens the database (history-relay.ts says why, and
+// what it may send; history-service.ts is the other end).
 //
-// Recording never gets in the inbox's way: every call here returns at once, the writes run one
-// after another in the background, and a failure is logged and otherwise ignored. Where IndexedDB
-// can't be opened (some private-browsing setups) nothing is recorded and db() resolves to null.
+// Recording never gets in the inbox's way: every call here returns at once, the messages go out
+// one after another in the order they were made, and a failure is logged and otherwise ignored.
+// Whose history it is, whether it is on and how long it is kept, the background decides.
 //
-// Imports spell out `.ts` so tests/history.unit.mjs can load this file with Node's type stripping.
-import {
-  cachedLogin,
-  clampDays,
-  clearHistory,
-  DAY_MS,
-  type InfoPatch,
-  openHistory,
-  pruneHistory,
-  recordInfo,
-  recordSeen,
-  recordStamp,
-  rememberLogin,
-  type Sighting,
-  type Stamp,
-} from './history.ts';
+// Imports spell out `.ts` and nothing touches the browser (the page's sender is given in), so
+// tests/history.unit.mjs can load this file with Node's type stripping.
+import type { AccountSummary } from './auth.ts';
+import type { HistoryRecord, InfoPatch, Sighting, Stamp } from './history.ts';
+import { batches, HISTORY_MESSAGE, type HistoryOp, type HistoryReply } from './history-relay.ts';
 import type { SubjectInfo, Thread } from './types';
 import { githubUrl, subjectHtmlUrl, subjectNumber } from './urls.ts';
 
-/**
- * Whose history it is: history rows belong to a GitHub account (its login).
- *   login  "Sign in with GitHub": the login is known already, nothing is asked or hashed. Its access
- *          token is renewed every few hours; that changes nothing here, and the recorder never
- *          sees it. A sign-in that has to be renewed by signing in again still has its login, so
- *          its history stays readable (the inbox fetches nothing meanwhile, so nothing new is
- *          recorded either).
- *   token  A pasted personal access token, by the SHA-256 of it (AccountSummary.tokenHash): the
- *          recorder never sees the token itself. GitHub is asked whose it is (`login` below), once;
- *          the answer is remembered under that hash.
- */
-export type RecorderIdentity = { kind: 'login'; login: string } | { kind: 'token'; hash: string };
-
 export interface RecorderConfig {
-  /** The history setting. Turning it off deletes what is stored. */
+  /** The history setting. (The background reads it too, and is the one that deletes.) */
   enabled: boolean;
-  /** The credential in use, as far as the history needs it; null if none. */
-  identity: RecorderIdentity | null;
-  /** Keep threads this many days after they were last seen. */
-  days: number;
-  /** Ask GitHub whose token it is (`token` identities only). Called at most once per token. */
-  login: () => Promise<string>;
+  /** The account in use; null if none. Every message names it. */
+  account: AccountSummary | null;
 }
 
-/** Compared, never shown or stored: changes when the account (or the pasted token) does. */
-function identityKey(identity: RecorderIdentity | null | undefined): string {
-  if (!identity) return '';
-  return identity.kind === 'login' ? `login:${identity.login}` : `token:${identity.hash}`;
-}
+/** The History view's records: the account's (and its login), or why there are none. */
+// biome-ignore format: one variant per line reads better than a packed union
+export type HistoryRead =
+  | { status: 'ready'; account: string; records: HistoryRecord[] }
+  | { status: 'unavailable' | 'no-account' };
 
 function toSighting(n: Thread, info: SubjectInfo): Sighting {
   return {
@@ -71,74 +45,25 @@ function toSighting(n: Thread, info: SubjectInfo): Sighting {
 }
 
 export class Recorder {
+  readonly #send: (message: unknown) => Promise<unknown>;
   #config: RecorderConfig | null = null;
-  #db: Promise<IDBDatabase | null> | null = null;
-  /** The login of the current account; looked up on first use (a pasted token's). */
-  #account: Promise<string | null> | null = null;
-  /** The background writes, in order. */
-  #tail: Promise<void> = Promise.resolve();
-  #lastPrune = 0;
+  /** The messages, in order. */
+  #tail: Promise<unknown> = Promise.resolve();
+  /** This page has recorded a list: the first one asks the background to apply retention. */
+  #started = false;
   readonly #listeners = new Set<() => void>();
+
+  /** `send` is runtime.sendMessage: the background answers. */
+  constructor(send: (message: unknown) => Promise<unknown>) {
+    this.#send = send;
+  }
 
   /** Called with every settings change. */
   configure(next: RecorderConfig) {
     const prev = this.#config;
     this.#config = next;
-    const switched = identityKey(prev?.identity) !== identityKey(next.identity);
-    if (switched) this.#account = null;
-    if (prev?.enabled && !next.enabled) {
-      // Turned off: delete everything, after whatever this tab is still writing. (The settings
-      // page deletes too; this catches writes that were in flight when it did.)
-      this.#account = null;
-      this.#tail = this.#tail
-        .then(async () => {
-          const db = await this.db();
-          if (db) await clearHistory(db);
-        })
-        .catch((e) => console.warn('history: could not delete the history', e))
-        .then(() => this.#notify());
-    }
+    const switched = (prev?.account?.id ?? '') !== (next.account?.id ?? '');
     if (prev && (prev.enabled !== next.enabled || switched)) this.#notify();
-  }
-
-  /** The history database, or null if this browser won't give us one. Opened once per page. */
-  db(): Promise<IDBDatabase | null> {
-    this.#db ??= openHistory().catch((e) => {
-      console.warn('history: unavailable, IndexedDB could not be opened', e);
-      return null;
-    });
-    return this.#db;
-  }
-
-  /**
-   * The GitHub login whose history this is, or null: history off, no credential, no database, or
-   * GitHub could not be asked about a pasted token (that is retried the next time something asks).
-   */
-  account(): Promise<string | null> {
-    const config = this.#config;
-    if (!config?.enabled || !config.identity) return Promise.resolve(null);
-    if (!this.#account) {
-      const lookup: Promise<string | null> = this.#lookUp(config).catch((e) => {
-        console.warn('history: could not find out which GitHub account this is', e);
-        if (this.#account === lookup) this.#account = null;
-        return null;
-      });
-      this.#account = lookup;
-    }
-    return this.#account;
-  }
-
-  async #lookUp(config: RecorderConfig): Promise<string | null> {
-    const db = await this.db();
-    const identity = config.identity;
-    if (!db || !identity) return null;
-    if (identity.kind === 'login') return identity.login;
-    // Remembered under the hash of the token, so the token is not stored a second time.
-    const cached = await cachedLogin(db, identity.hash);
-    if (cached) return cached;
-    const login = await config.login();
-    await rememberLogin(db, identity.hash, login);
-    return login;
   }
 
   /** Run `fn` after every change to the history made from this page. Returns the unsubscribe. */
@@ -157,33 +82,41 @@ export class Recorder {
     }
   }
 
-  #enqueue(write: (db: IDBDatabase, account: string) => Promise<unknown>) {
-    if (!this.#config?.enabled) return;
-    // The account as of now: a write must not land in the account of one signed in later.
-    const whose = this.account();
-    this.#tail = this.#tail
-      .then(async () => {
-        const [db, account] = [await this.db(), await whose];
-        if (!db || !account || !this.#config?.enabled) return;
-        await write(db, account);
-        this.#notify();
-      })
-      .catch((e) => console.warn('history: recording failed', e));
+  /** Send `op` after everything sent before it; resolves to the answer (null if there was none). */
+  #request(account: string, op: HistoryOp): Promise<HistoryReply | null> {
+    const run = this.#tail.then(async () => {
+      const reply = (await this.#send({ type: HISTORY_MESSAGE, account, ...op })) as HistoryReply | undefined;
+      if (!reply) throw new Error("the extension's background did not answer");
+      if (!reply.ok) throw new Error(reply.error);
+      return reply;
+    });
+    this.#tail = run.catch(() => {});
+    return run.catch((e) => {
+      console.warn('history: request failed', e);
+      return null;
+    });
   }
 
-  /** The inbox fetched its list: upsert every thread on it. Also the moment retention is applied. */
+  /**
+   * Send a write (in as many messages as it takes) for the account as of now: it must not land in
+   * the account of one signed in later. Subscribers hear of it once, when the last part is stored.
+   */
+  #write(ops: HistoryOp[]) {
+    const account = this.#config?.enabled ? this.#config.account : null;
+    if (!account || !ops.length) return;
+    Promise.all(ops.map((op) => this.#request(account.id, op))).then((replies) => {
+      if (replies.some((r) => r && 'stored' in r && r.stored)) this.#notify();
+    });
+  }
+
+  /** The inbox fetched its list: upsert every thread on it. */
   seen(threads: Thread[], infoFor: (n: Thread) => SubjectInfo) {
     if (!this.#config?.enabled) return;
     // Copied out now: the caller's threads are live objects that change later.
     const sightings = threads.map((n) => toSighting(n, infoFor(n)));
-    const now = Date.now();
-    this.#enqueue(async (db, account) => {
-      await recordSeen(db, account, sightings, now);
-      // Retention: when the page starts (its first fetch), then at most once a day.
-      if (now - this.#lastPrune < DAY_MS) return;
-      this.#lastPrune = now;
-      await pruneHistory(db, { maxAgeMs: clampDays(this.#config?.days) * DAY_MS }, now);
-    });
+    const start = !this.#started;
+    this.#started = true;
+    this.#write(batches(sightings).map((s, i) => ({ op: 'seen', sightings: s, start: start && i === 0 })));
   }
 
   /** State, author and URL arrived for these threads. */
@@ -194,14 +127,24 @@ export class Recorder {
       const { url, author, state } = infoFor(n);
       if (url || author || state) patches.push({ id: n.id, url: githubUrl(url), author, state });
     }
-    if (patches.length) this.#enqueue((db, account) => recordInfo(db, account, patches));
+    this.#write(batches(patches).map((p) => ({ op: 'info', patches: p })));
   }
 
   /** The user did something with these threads (and GitHub accepted it). */
   stamp(ids: string[], stamp: Stamp) {
-    const now = Date.now();
-    if (ids.length) this.#enqueue((db, account) => recordStamp(db, account, ids, stamp, now));
+    this.#write(batches(ids).map((batch) => ({ op: 'stamp', ids: batch, stamp })));
+  }
+
+  /** Every record of the account, after whatever this page is still sending. */
+  async load(): Promise<HistoryRead> {
+    const account = this.#config?.enabled ? this.#config.account : null;
+    if (!account) return { status: 'no-account' };
+    const reply = await this.#request(account.id, { op: 'load' });
+    if (reply && 'status' in reply) {
+      return reply.status === 'ready'
+        ? { status: 'ready', account: reply.account, records: reply.records }
+        : { status: reply.status };
+    }
+    return { status: 'unavailable' };
   }
 }
-
-export const recorder = new Recorder();

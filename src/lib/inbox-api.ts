@@ -1,10 +1,12 @@
-// The inbox's way to GitHub: every request goes through the extension's background, which holds
-// the credential (api-relay.ts says what it will send and why). The inbox gets an AccountSummary
-// instead of the credential, and a GitHub client whose requests are runtime messages.
+// The inbox's way to GitHub and to its history: every request goes through the extension's
+// background, which holds the credential and the history database (api-relay.ts and
+// history-relay.ts say what it will do and why). The inbox gets an AccountSummary instead of the
+// credential, a GitHub client whose requests are runtime messages, and a recorder.
 import { browser } from 'wxt/browser';
 import { GitHub, type GitHubOptions } from './api';
 import { ACCOUNT_MESSAGE, relayTransport } from './api-relay';
 import type { AccountSummary } from './auth';
+import { Recorder } from './recorder';
 
 /** The account in use (no token: see AccountSummary), or null if there is none. */
 export async function accountInUse(): Promise<AccountSummary | null> {
@@ -23,3 +25,6 @@ export function githubFor(account: AccountSummary, options?: GitHubOptions): Git
     options,
   );
 }
+
+/** The inbox's link to the notification history, which the background keeps (recorder.ts). */
+export const recorder = new Recorder((message) => browser.runtime.sendMessage(message));

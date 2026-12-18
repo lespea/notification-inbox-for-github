@@ -69,9 +69,22 @@ let userLookups = 0;
 let intercept = null;
 /** What browser.permissions.contains answers: whether the api.github.com permission is granted. */
 let apiPermission = true;
-/** The inbox's GitHub requests the background is serving right now, and API requests made outside one. */
+/**
+ * The inbox's GitHub and history requests the background is serving right now, API requests made
+ * outside one, and the history database opened outside one (the inbox must not open it itself).
+ */
 let relaying = 0;
 let unrelayed = 0;
+let historyOpenedOutside = 0;
+/** History requests the inbox sent. */
+let historyMessages = 0;
+/** The test's own look into the database (historyRecords()) doesn't count. */
+let inspecting = false;
+const openDb = indexedDB.open.bind(indexedDB);
+indexedDB.open = (name, ...rest) => {
+  if (name === 'history' && !relaying && !inspecting) historyOpenedOutside++;
+  return openDb(name, ...rest);
+};
 globalThis.fetch = async (url, opts = {}) => {
   const method = opts.method ?? 'GET';
   if (String(url).startsWith('https://api.github.com/')) {
@@ -176,8 +189,9 @@ const EXT = 'moz-extension://smoke/';
 const backgroundListeners = new Set();
 /** Deliver `message` to `listeners` as Firefox does; resolves to the answer (undefined if none). */
 const deliver = async (listeners, message, sender) => {
-  const relayed = listeners === backgroundListeners && message?.type === 'github-api';
+  const relayed = listeners === backgroundListeners && (message?.type === 'github-api' || message?.type === 'history');
   if (relayed) relaying++;
+  if (relayed && message.type === 'history') historyMessages++;
   try {
     return await answer(listeners, message, sender);
   } finally {
@@ -286,12 +300,14 @@ const untilAsync = async (fn, ms = 10_000) => {
   return false;
 };
 /**
- * Every record in the history database, or [] if the page hasn't created it yet. (Opening it here
- * must not create it: an upgrade means it didn't exist, so that is aborted.)
+ * Every record in the history database, or [] if the background hasn't created it yet. (Opening it
+ * here must not create it: an upgrade means it didn't exist, so that is aborted.)
  */
 const historyRecords = () =>
   new Promise((resolve) => {
+    inspecting = true;
     const req = indexedDB.open('history');
+    inspecting = false;
     req.onupgradeneeded = () => req.transaction.abort();
     req.onerror = () => resolve([]);
     req.onsuccess = () => {
@@ -1807,6 +1823,11 @@ step(
   'every API request was sent by the background, on a message from the inbox (which has no token)',
   apiAuth.length > 0 && unrelayed === 0,
   `${apiAuth.length} requests, ${unrelayed} outside a message`,
+);
+step(
+  'the history was read and written by the background only, on messages from the inbox',
+  historyMessages > 0 && historyOpenedOutside === 0,
+  `${historyMessages} messages, ${historyOpenedOutside} opened elsewhere`,
 );
 
 console.log('\nintercepted (not sent):');

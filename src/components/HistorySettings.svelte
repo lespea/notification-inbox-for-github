@@ -75,7 +75,8 @@
   async function confirmDelete() {
     const off = confirming === 'off';
     confirming = null;
-    // Off first, so open inbox tabs stop recording before the delete (they delete too when it goes off).
+    // Off first, so the inbox's writes stop being stored before the delete (the background deletes
+    // too when it goes off, after any it was storing).
     if (off) {
       enabled = false;
       await setSettings({ historyEnabled: false });

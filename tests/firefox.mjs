@@ -445,7 +445,7 @@ if (fixtures) {
     ),
   );
 }
-/** The history database's records as JSON, read in the page; [] if the page hasn't created it. */
+/** The history database's records as JSON, read in the page; [] if nothing has created it yet. */
 const historyRecords = async () =>
   JSON.parse(
     await evaluate(`new Promise((resolve) => {
