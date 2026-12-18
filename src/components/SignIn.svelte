@@ -181,13 +181,13 @@
     <p class="mb-1">Signed in as <strong data-login>{oauth.login}</strong></p>
     {#if oauth.invalid}
       <p class="mb-2 text-closed" data-reauth>
-        GitHub no longer accepts this sign-in: it was not used for six months, the extension's access was revoked on
-        GitHub, or a renewal was cut off part-way. Sign in again to go on.
+        GitHub no longer accepts this sign-in: it went unused for six months, the extension's access was revoked on
+        GitHub, or a renewal was cut off part-way. Sign in again.
       </p>
       <p class="mb-3 text-[0.875rem]" data-reauth-copy>
-        The same happens when a copy of the sign-in's token is used somewhere else, because each one works only once.
-        If none of the above fits, <a href={AUTHORIZATION_URL} target="_blank" rel="noopener">revoke the access on GitHub</a>
-        before you sign in again: that makes every copy worthless.
+        A copy of its token used somewhere else has the same effect. If none of the above fits,
+        <a href={AUTHORIZATION_URL} target="_blank" rel="noopener">revoke the access on GitHub</a> before you sign in
+        again.
       </p>
     {:else}
       <ul class="mb-2 text-[0.875rem] text-muted">
@@ -230,11 +230,10 @@
   {#if signedOut && !oauth}
     <div class="mb-3 rounded-md border border-line bg-subtle p-3 text-[0.875rem]" data-signed-out>
       <p>
-        Signed out: the tokens stored in this browser were deleted. The extension can't revoke them on GitHub (that takes
-        a client secret, which an extension can't keep), so the authorization is still listed there, and the deleted
-        tokens would keep working for anyone who had a copy.
-        <a href={AUTHORIZATION_URL} target="_blank" rel="noopener">Revoke it on GitHub →</a>
-        That signs the extension out in every browser profile where you used it.
+        Signed out: the tokens in this browser were deleted. The extension can't revoke them on GitHub, so a copy of
+        them would still work.
+        <a href={AUTHORIZATION_URL} target="_blank" rel="noopener">Revoke the access on GitHub →</a>
+        (for every browser profile at once).
       </p>
       <LeftoverHistory {historyRev} {onHistoryDeleted} />
     </div>
@@ -243,8 +242,7 @@
   {#if chooser}
     {#if changing}
       <p class="mb-2">
-        Sign in again to change what the extension may access. You stay signed in as you are until the new sign-in is
-        complete; cancel and nothing changes.
+        Sign in again to change what the extension may access. Nothing changes until the new sign-in is complete.
       </p>
     {/if}
     <div class="mb-3 rounded-md border border-line bg-subtle p-3 text-[0.875rem]">
@@ -252,16 +250,12 @@
         <input type="checkbox" bind:checked={wantRepo} data-want-repo />
         Optional: also show state icons for private repositories (asks for the <code>repo</code> scope)
       </label>
-      <p class="mb-1">
-        The <code>notifications</code> scope is all the inbox needs, and all that is asked for unless you tick this.
-        With it alone, notifications from private repositories are listed but without their open/merged/closed icon and
-        author.
-      </p>
       <p>
-        <strong>Warning:</strong> <code>repo</code> gives the extension's token full read <em>and write</em> access to
-        every private repository you can reach (code, issues, pull requests, settings), and the token is stored
-        unencrypted in this browser profile. The extension only uses it to read issue and pull request state. Leave it
-        out unless you want those icons.
+        Without it only <code>notifications</code> is asked for, and notifications from private repositories are listed
+        without their open/merged/closed icon and author.
+        <strong>Warning:</strong> <code>repo</code> is full read <em>and write</em> access to every private repository
+        you can reach, and the token is stored unencrypted in this browser profile. The extension only reads issue and
+        pull request state with it.
       </p>
     </div>
     {#if !hasPerms}
@@ -307,8 +301,8 @@
         {/if}
       </p>
       <p class="mb-3 text-xs text-muted">
-        Only ever enter a code that you asked for yourself, here, and only on github.com: whoever gets you to enter
-        their code gets the access.
+        Only enter a code you asked for here, and only on github.com: whoever gets you to enter their code gets the
+        access.
       </p>
       <button type="button" class="btn" onclick={cancel}>Cancel</button>
     </div>
@@ -325,10 +319,8 @@
     instead (below).
   </p>
   <p class="text-xs text-muted">
-    The tokens are kept only in this browser profile, in the extension's own database: not encrypted, but out of reach
-    of web pages and of the script the extension runs in github.com pages. The access token is sent only to
-    api.github.com. Signing in and renewing talk to github.com/login/device/code and
-    github.com/login/oauth/access_token, which get the extension's public app ID, the scopes asked for, the code of a
-    sign-in in progress and the refresh token: never the access token, and nothing else.
+    The tokens are kept only in this browser profile: not encrypted, but out of reach of web pages. The access token is
+    sent only to api.github.com; signing in and renewing talk to github.com/login/device/code and
+    github.com/login/oauth/access_token, which never get it.
   </p>
 </section>

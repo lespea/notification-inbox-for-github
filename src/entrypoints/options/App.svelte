@@ -194,22 +194,19 @@
   <details class="mb-4 rounded-lg border border-line p-4" bind:open={patOpen} data-pat>
     <summary class="cursor-pointer text-base font-semibold">Advanced: use a personal access token instead</summary>
     <p class="mt-3 mb-3">
-      For when signing in isn't an option, such as an organization that won't approve the extension's OAuth app. Saving
-      a token here replaces a GitHub sign-in. The notifications API needs a <strong>classic</strong> personal access
-      token (fine-grained tokens can't read notifications). The <code>notifications</code> scope is all the inbox needs.
+      For when signing in isn't an option, such as an organization that won't approve the extension's OAuth app. It has
+      to be a <strong>classic</strong> token (fine-grained ones can't read notifications) with the
+      <code>notifications</code> scope. Saving one replaces a GitHub sign-in.
       <a href={TOKEN_URL} target="_blank" rel="noopener">Create one →</a>
     </p>
     <div class="mb-3 rounded-md border border-line bg-subtle p-3 text-[0.875rem]">
       <p class="mb-1 font-semibold">Optional: state icons for private repositories</p>
       <p class="mb-1">
-        With <code>notifications</code> alone, notifications from private repositories are listed but without their
-        open/merged/closed icon and author. Reading those needs the <code>repo</code> scope.
-      </p>
-      <p class="mb-1">
-        <strong>Warning:</strong> <code>repo</code> gives the token full read <em>and write</em> access to every private
-        repository you can reach (code, issues, pull requests, settings), and the token is stored unencrypted in this
-        browser profile. The extension only uses it to read issue and pull request state. Leave it out unless you want
-        those icons.
+        Without the <code>repo</code> scope, notifications from private repositories are listed without their
+        open/merged/closed icon and author.
+        <strong>Warning:</strong> <code>repo</code> is full read <em>and write</em> access to every private repository
+        you can reach, and the token is stored unencrypted in this browser profile. The extension only reads issue and
+        pull request state with it.
       </p>
       <a href={TOKEN_URL_REPO} target="_blank" rel="noopener">Create a token with <code>notifications</code> + <code>repo</code> →</a>
     </div>
@@ -241,15 +238,13 @@
     </p>
     {#if tokenStatus.neverExpires}
       <p class="mb-2 rounded-md border border-line bg-subtle p-3 text-[0.875rem]" data-token-never-expires>
-        <strong>This token has no expiration date.</strong> A copy of it keeps working until you delete the token on
-        GitHub. Consider replacing it with one that expires
-        (<a href={TOKENS_URL} target="_blank" rel="noopener">your tokens on GitHub →</a>), or signing in with GitHub
-        above, where the token in use is replaced every few hours.
+        <strong>This token has no expiration date</strong>, so a copy of it works until you delete it on GitHub.
+        Consider one that expires (<a href={TOKENS_URL} target="_blank" rel="noopener">your tokens on GitHub →</a>), or
+        signing in with GitHub above.
       </p>
     {/if}
     <p class="text-xs text-muted">
-      Kept only in this browser profile, in the extension's own database: not encrypted, but out of reach of web pages
-      and of the script the extension runs in github.com pages. Sent only to api.github.com.
+      Kept only in this browser profile: not encrypted, but out of reach of web pages. Sent only to api.github.com.
     </p>
   </details>
 
@@ -270,8 +265,8 @@
     </fieldset>
     <label class="block">
       <input type="checkbox" bind:checked={s.takeover} onchange={() => save({ takeover: s.takeover })} />
-      Show this inbox in <code>github.com/notifications</code> (bell icon, <kbd>g</kbd> <kbd>n</kbd>, direct links) where
-      GitHub is signed in as the same account. <code>github.com/notifications?native=1</code> shows GitHub's own list.
+      Show this inbox in <code>github.com/notifications</code>, where GitHub is signed in as the same account. Adding
+      <code>?native=1</code> shows GitHub's own list.
     </label>
     {#if s.workflow === 'read'}
       <label class="block">
@@ -285,8 +280,7 @@
         bind:checked={s.openInBackground}
         onchange={() => save({ openInBackground: s.openInBackground })}
       />
-      Clicking a notification, or pressing <kbd>Enter</kbd> on it, opens it in a background tab (<kbd>Shift</kbd>
-      <kbd>Enter</kbd> goes to the tab)
+      Open notifications in a background tab (<kbd>Shift</kbd> <kbd>Enter</kbd> goes to the tab)
     </label>
     <label class="block">
       Show up to

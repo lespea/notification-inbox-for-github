@@ -137,10 +137,9 @@
 <section class="mb-4 rounded-lg border border-line p-4" data-history-settings>
   <h2 class="mb-2 text-base font-semibold">Notification history</h2>
   <p class="mb-3">
-    The inbox keeps a searchable history of every notification it lists (title, repository, number, author, state) and
-    what you did with it, so you can find a notification again and put it back in the inbox after marking it done. That
-    includes notifications from private repositories. It is stored on this computer only, in this Firefox profile,
-    unencrypted, and is never sent anywhere.
+    A searchable record of every notification the inbox lists (title, repository, number, author, state) and what you
+    did with it, so you can find one again and put it back in the inbox. That includes private repositories. It is
+    stored on this computer only, unencrypted, and is never sent anywhere.
   </p>
   <label class="mb-2 block font-semibold">
     <input type="checkbox" checked={enabled} onchange={onToggle} />
@@ -169,8 +168,7 @@
         value={days}
         onchange={(e) => saveDays(e.currentTarget)}
       />
-      days after the inbox last listed them (at most {HISTORY_CAP.toLocaleString()} threads; older ones are removed when
-      the inbox starts and once a day).
+      days after the inbox last listed them (at most {HISTORY_CAP.toLocaleString()} threads).
     </label>
   {/if}
   <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
