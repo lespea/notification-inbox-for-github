@@ -118,7 +118,10 @@
   <time class="min-w-11 text-right text-xs text-muted" datetime={n.updated_at} title={new Date(n.updated_at).toLocaleString()}>
     {relTime(n.updated_at, inbox.now)}
   </time>
-  <div class="flex gap-0.5 opacity-0 group-hover/row:opacity-100 max-md:opacity-100 {focused ? 'opacity-100' : ''}">
+  <!-- Hidden until the row is hovered or focused; focus-within shows them to whoever tabs into them. -->
+  <div
+    class="flex gap-0.5 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 max-md:opacity-100 {focused ? 'opacity-100' : ''}"
+  >
     <button
       type="button"
       class="icon-btn {peeking ? 'text-accent' : ''}"
