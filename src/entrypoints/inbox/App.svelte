@@ -10,18 +10,17 @@
   import HelpDialog from '../../components/HelpDialog.svelte';
   import HistoryView from '../../components/HistoryView.svelte';
   import RepoGroup from '../../components/RepoGroup.svelte';
-  import { onCredentialsChanged } from '../../lib/credentials-changed';
   import { historyView } from '../../lib/history-view.svelte';
+  import { host, keyTarget } from '../../lib/host';
   import { ASK_ALL_DONE_OVER, inbox } from '../../lib/inbox.svelte';
-  import { accountInUse } from '../../lib/inbox-api';
-  import {
-    getSettings,
-    openedChanges,
-    openSettingsTab,
-    restoredChanges,
-    type Settings,
-    setSettings,
-  } from '../../lib/settings';
+  import { accountInUse, openSettings } from '../../lib/inbox-api';
+  import { INBOX_FOCUSED_MESSAGE, UNREAD_CHANGED_MESSAGE } from '../../lib/inbox-relay';
+  import { getSettings, openedChanges, restoredChanges, type Settings, setSettings } from '../../lib/settings';
+
+  // This component and everything under it are drawn by a host (src/lib/host.ts): the extension's
+  // inbox page, or a page of github.com's. What depends on which, it asks the host; tabs are opened
+  // by the background (inbox-api.ts).
+  const ICON = browser.runtime.getURL('/icon.svg');
 
   let help: HelpDialog;
   let confirmDialog: ConfirmDialog;
@@ -36,10 +35,8 @@
   // The select-all bar sticks just below the header, whose height depends on text size and wrapping.
   let headerH = $state(53);
   $effect(() => {
-    document.documentElement.style.setProperty('--header-h', `${headerH}px`);
+    host().root.style.setProperty('--header-h', `${headerH}px`);
   });
-
-  const openSettings = () => openSettingsTab();
   const focusedGroup = (fn: (repo: string) => unknown) => () => {
     const g = inbox.groupOf(inbox.focusId);
     if (g) fn(g.repo);
@@ -131,7 +128,7 @@
   }
 
   function onKeydown(e: KeyboardEvent) {
-    const t = e.target;
+    const t = keyTarget(e);
     if (t instanceof HTMLElement && t.matches('input[type=search], input[type=text], textarea')) {
       if (e.key === 'Escape' || e.key === 'Enter') t.blur();
       return;
@@ -147,16 +144,11 @@
   }
 
   function onVisibility() {
-    if (document.visibilityState === 'visible' && Date.now() - inbox.lastFetch > 30_000) inbox.load(false);
-  }
-
-  /** Closing or reloading drops whatever is still to be sent (it lives in this page): ask first. */
-  function onBeforeUnload(e: BeforeUnloadEvent) {
-    if (inbox.saving) e.preventDefault();
+    if (host().visible() && Date.now() - inbox.lastFetch > 30_000) inbox.load(false);
   }
 
   $effect(() => {
-    document.title = inbox.count ? `(${inbox.count}) Notifications` : 'Notifications';
+    host().setTitle(inbox.count ? `(${inbox.count}) Notifications` : 'Notifications');
   });
 
   onMount(() => {
@@ -182,39 +174,42 @@
     };
     browser.storage.onChanged.addListener(onStorage);
     // Signed in or out, a token saved or removed, a sign-in renewed or lapsed: here or anywhere else.
-    const offCredentials = onCredentialsChanged(reapply);
+    const offCredentials = host().onCredentialsChanged(reapply);
 
-    // From the background. Toolbar button: focus this tab instead of opening another.
-    const onMessage = (msg: unknown) => {
-      const type = (msg as { type?: string })?.type;
-      if (type === 'unread-changed') inbox.unreadChanged();
-      if (type !== 'focus-inbox') return;
-      return (async () => {
-        const tab = await browser.tabs.getCurrent();
-        if (tab?.id != null) await browser.tabs.update(tab.id, { active: true });
-        if (tab?.windowId != null) await browser.windows.update(tab.windowId, { focused: true });
-        inbox.load(false);
-        return true;
-      })();
+    // From the background: the unread list changed, or the toolbar button brought this inbox to
+    // the front (the background did that). Only from the background, which sends from no tab: a
+    // content script's messages reach the extension's pages too.
+    const onMessage = (msg: unknown, sender: { tab?: unknown }) => {
+      if (sender.tab) return;
+      const type = (msg as { type?: unknown } | null)?.type;
+      if (type === UNREAD_CHANGED_MESSAGE) inbox.unreadChanged();
+      if (type === INBOX_FOCUSED_MESSAGE) inbox.load(false);
     };
     browser.runtime.onMessage.addListener(onMessage);
+
+    const h = host();
+    const off = [
+      h.onKeydown(onKeydown),
+      h.historyEntry.onChange(() => historyView.sync()),
+      // Closing or reloading drops whatever is still to be sent (it lives in this page): ask first.
+      h.guardLeaving(() => inbox.saving > 0),
+      h.onVisibilityChange(onVisibility),
+    ];
 
     return () => {
       browser.storage.onChanged.removeListener(onStorage);
       offCredentials();
       browser.runtime.onMessage.removeListener(onMessage);
+      for (const f of off) f();
     };
   });
 
   const setShowRead = (showRead: Settings['showRead']) => setSettings({ showRead });
 </script>
 
-<svelte:window onkeydown={onKeydown} onpopstate={() => historyView.sync()} onbeforeunload={onBeforeUnload} />
-<svelte:document onvisibilitychange={onVisibility} />
-
 <header bind:offsetHeight={headerH} class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-subtle px-5 py-2.5 max-md:px-3">
   <div class="flex items-center gap-2">
-    <img src="/icon.svg" alt="" width="22" height="22" />
+    <img src={ICON} alt="" width="22" height="22" />
     <h1 class="text-base font-semibold">Notifications</h1>
     {#if inbox.all.length}<span class="pill">{inbox.count}</span>{/if}
   </div>

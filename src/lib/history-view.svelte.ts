@@ -3,7 +3,6 @@
 // the background for the recorder, and are filtered in memory (at most about 20,000 of them).
 import { tick } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
-import { browser } from 'wxt/browser';
 import {
   byRecent,
   DAY_MS,
@@ -14,13 +13,10 @@ import {
   type HistoryRecord,
   repoOptions,
 } from './history';
+import { host } from './host';
 import { inbox } from './inbox.svelte';
-import { recorder } from './inbox-api';
+import { openTab, recorder } from './inbox-api';
 import { githubUrl, repoUrl } from './urls';
-
-/** The History view's address within the inbox page, and the mark on the history entry open() adds. */
-const HASH = '#history';
-const OWN_ENTRY = 'ghniHistoryView';
 
 /** Rows rendered at first, and added by each "show more". */
 export const PAGE = 200;
@@ -72,27 +68,25 @@ class HistoryView {
   }
 
   /**
-   * The view has its own entry in the tab's history (inbox.html#history), so the browser's Back
-   * button leaves it like any other page, Forward returns to it, and a reload stays on it.
+   * The view has its own entry in the tab's history (inbox.html#history on the extension's page,
+   * see InboxHost.historyEntry), so the browser's Back button leaves it like any other page,
+   * Forward returns to it, and a reload stays on it.
    */
   open() {
     if (this.showing) return;
-    history.pushState({ [OWN_ENTRY]: true }, '', HASH);
+    host().historyEntry.enter();
     this.sync();
   }
 
   close() {
     if (!this.showing) return;
     this.showing = false;
-    // Step back out of the entry open() added. If this one isn't it (the tab was opened on
-    // #history), there is nothing of ours to go back to: drop the hash instead.
-    if ((history.state as Record<string, unknown> | null)?.[OWN_ENTRY]) history.back();
-    else history.replaceState(null, '', location.pathname + location.search);
+    host().historyEntry.leave();
   }
 
   /** Show what the address says: on load, and when Back / Forward moved between the entries. */
   sync() {
-    const want = location.hash === HASH;
+    const want = host().historyEntry.current();
     if (want === this.showing) return;
     this.showing = want;
     if (want) this.load();
@@ -163,7 +157,7 @@ class HistoryView {
   async openRecord(rec: HistoryRecord, background: boolean) {
     this.setFocus(rec.id, false);
     if (rec.id in inbox.items) return inbox.open(rec.id, background);
-    await browser.tabs.create({ url: this.url(rec), active: !background });
+    await openTab(this.url(rec), !background);
     recorder.stamp([rec.id], 'opened');
   }
 
@@ -178,7 +172,9 @@ class HistoryView {
     this.focusId = id;
     if (scroll && id) {
       tick().then(() =>
-        document.querySelector(`[data-history-row="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }),
+        host()
+          .root.querySelector(`[data-history-row="${CSS.escape(id)}"]`)
+          ?.scrollIntoView({ block: 'nearest' }),
       );
     }
   }

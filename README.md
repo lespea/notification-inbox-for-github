@@ -174,11 +174,13 @@ src/
                     credential-store.ts (where the tokens are kept), enrich.ts, inbox.svelte.ts
                     (state + actions), history.ts (IndexedDB store), history-relay.ts (what the
                     inbox may ask of it) + history-service.ts (the background's side), recorder.ts,
-                    history-view.svelte.ts, …
+                    history-view.svelte.ts, host.ts (what the inbox needs from the page it is drawn
+                    in; inbox/page-host.ts for the extension's page), inbox-relay.ts (the tabs the
+                    background opens for the inbox), …
 public/icon.svg
 scripts/lint-addon.sh   Mozilla add-on lint with a two-entry allowlist (see the script)
 tests/unit.mjs          unit tests: API client, sign-in and token renewal, URL helpers (no build, no network)
-tests/relay.unit.mjs    unit tests: what the background sends for the inbox, and what it refuses
+tests/relay.unit.mjs    unit tests: what the background sends and opens for the inbox, and what it refuses
 tests/history.unit.mjs  unit tests for the history store, the recorder and the background's side of it,
                         and what that refuses (on fake-indexeddb)
 tests/credentials.unit.mjs  unit tests for the credentials database (on fake-indexeddb)

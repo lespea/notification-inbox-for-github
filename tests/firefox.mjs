@@ -744,6 +744,36 @@ step(
 await key('k');
 await evaluate(`(document.activeElement.blur(), true)`);
 
+// The inbox opens tabs through the background (it may be drawn where there is no tabs API): the
+// settings page from its header, in the inbox's window; anything but github.com is refused.
+const tabUrls = async () =>
+  JSON.parse(await evaluate(`browser.tabs.query({}).then((t) => JSON.stringify(t.map((x) => x.url)))`));
+{
+  const before = await tabUrls();
+  await evaluate(
+    `([...document.querySelectorAll('header button')].find((b) => b.textContent === 'Settings').click(), true)`,
+  );
+  let opened = [];
+  for (let i = 0; i < 50 && !opened.length; i++, await wait(100)) {
+    opened = (await tabUrls())
+      .filter((u) => u === `${BASE}/options.html`)
+      .slice(before.filter((u) => u === `${BASE}/options.html`).length);
+  }
+  step('Settings opens the settings page in a new tab (the background opens it)', opened.length === 1);
+  await evaluate(
+    `browser.tabs.query({ url: ${JSON.stringify(`${BASE}/options.html`)} }).then((t) => browser.tabs.remove(t.map((x) => x.id))).then(() => true)`,
+  );
+  const refused = await evaluate(
+    `browser.runtime.sendMessage({ type: 'open-tab', url: 'https://evil.example/', active: false }).then(() => 'opened', (e) => e.message)`,
+  );
+  await wait(300);
+  step(
+    '...and refuses to open anything but github.com',
+    /Refused by the extension/.test(refused) && (await tabUrls()).length === before.length,
+    refused,
+  );
+}
+
 // The peek in a real browser: under the focused row, with label colours set through the CSSOM (the
 // pages' Content-Security-Policy allows no inline style attributes).
 const peekReady = `document.querySelector('[data-peek]')?.dataset.peekStatus === 'ready'`;

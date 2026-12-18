@@ -58,7 +58,11 @@ export function inboxUrl(): string {
  * about:addons, where Firefox shows the options page under the add-on's Preferences tab.)
  */
 export function openSettingsTab() {
-  return browser.tabs.create({ url: browser.runtime.getURL('/options.html') });
+  return browser.tabs.create({ url: settingsUrl() });
+}
+
+export function settingsUrl(): string {
+  return browser.runtime.getURL('/options.html');
 }
 
 // ---------------------------------------------------------------- opened-but-not-done (done workflow)

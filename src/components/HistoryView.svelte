@@ -2,7 +2,7 @@
   import type { DispositionFilter } from '../lib/history';
   import { historyView, PAGE, RANGES } from '../lib/history-view.svelte';
   import { inbox } from '../lib/inbox.svelte';
-  import { openSettingsTab } from '../lib/settings';
+  import { openSettings } from '../lib/inbox-api';
   import HistoryRow from './HistoryRow.svelte';
   import RepoPicker from './RepoPicker.svelte';
 
@@ -80,7 +80,7 @@
       {:else}
         {fmt(historyView.matches.length)} of {fmt(historyView.records.length)} thread(s) for {historyView.account}
       {/if}
-      · stored on this computer only (<button type="button" class="link-btn" onclick={() => openSettingsTab()}
+      · stored on this computer only (<button type="button" class="link-btn" onclick={() => openSettings()}
         >settings</button
       >)
     </p>

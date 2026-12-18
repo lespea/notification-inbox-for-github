@@ -1,5 +1,6 @@
-// Unit tests for what the background sends on the inbox's behalf (src/lib/api-relay.ts) and the
-// account summary the inbox gets instead of the credential (src/lib/auth.ts): `just unit`.
+// Unit tests for what the background sends on the inbox's behalf (src/lib/api-relay.ts), the
+// account summary the inbox gets instead of the credential (src/lib/auth.ts), the tabs it opens for
+// the inbox (src/lib/inbox-relay.ts) and the inbox's host helpers (src/lib/host.ts): `just unit`.
 //
 // The sources are imported as they are (Node strips the types). The relay is run the way the
 // extension runs it: the inbox's GitHub client sends a message, which is structured-cloned to the
@@ -20,6 +21,8 @@ import {
 } from '../src/lib/api-relay.ts';
 import { ACCOUNT_CHANGED, accessKey, accountKey, accountSummary } from '../src/lib/auth.ts';
 import { sha256 } from '../src/lib/history.ts';
+import { hashEntry, keyTarget } from '../src/lib/host.ts';
+import { checkOpenTab, TabRefused } from '../src/lib/inbox-relay.ts';
 import { fetchPeek } from '../src/lib/peek.ts';
 import { createFakeGitHub } from './fake-github.mjs';
 
@@ -428,4 +431,84 @@ test('the account summary: an id that changes with the account, and no token any
   assert.notEqual(lapsed.access, o.access);
   assert.equal(lapsed.invalid, true);
   assert.equal(await accountSummary(null, sha256), null);
+});
+
+// ---------------------------------------------------------------- tabs the background opens for the inbox
+
+test('open-tab: github.com pages (normalised) and the settings page', () => {
+  assert.deepEqual(
+    checkOpenTab({ type: 'open-tab', url: 'https://github.com/acme/rocket/pull/7#issuecomment-1', active: false }),
+    {
+      url: 'https://github.com/acme/rocket/pull/7#issuecomment-1',
+      active: false,
+    },
+  );
+  assert.deepEqual(checkOpenTab({ type: 'open-tab', url: 'https://GITHUB.com:443/acme', active: true }), {
+    url: 'https://github.com/acme',
+    active: true,
+  });
+  assert.deepEqual(checkOpenTab({ type: 'open-tab', page: 'settings', url: 'https://evil.example/' }), {
+    page: 'settings',
+  });
+});
+
+test('open-tab: refuses anything but github.com', () => {
+  for (const url of [
+    'javascript:alert(1)',
+    'https://github.com.evil.example/x',
+    'http://github.com/acme',
+    'https://user:pass@github.com/acme',
+    'https://api.github.com/user',
+    'moz-extension://x/options.html',
+    'about:config',
+    'file:///etc/passwd',
+    'data:text/html,hi',
+    '/acme/rocket',
+    7,
+    undefined,
+  ]) {
+    assert.throws(() => checkOpenTab({ type: 'open-tab', url, active: true }), TabRefused, String(url));
+  }
+  assert.throws(() => checkOpenTab({ type: 'open-tab', url: 'https://github.com/a', active: 'yes' }), TabRefused);
+  assert.throws(() => checkOpenTab({ type: 'open-tab', page: 'about:addons' }), TabRefused);
+  assert.throws(() => checkOpenTab(null), TabRefused);
+  assert.throws(() => checkOpenTab({ type: 'badge', url: 'https://github.com/a', active: true }), TabRefused);
+});
+
+// ---------------------------------------------------------------- the inbox's host
+
+test('keyTarget(): the element typed in, also from inside a shadow root', () => {
+  const input = { name: 'input' };
+  const shadowHost = { name: 'host' };
+  // As a window listener sees a key typed in a shadow root: target is the host, the path starts inside.
+  assert.equal(keyTarget({ target: shadowHost, composedPath: () => [input, shadowHost] }), input);
+  assert.equal(keyTarget({ target: shadowHost, composedPath: () => [] }), shadowHost);
+});
+
+test('hashEntry(): pushes its own entry, and leaves by Back only if it is its own', () => {
+  const calls = [];
+  const win = {
+    location: { hash: '', pathname: '/inbox.html', search: '' },
+    history: {
+      state: null,
+      pushState(state, _t, hash) {
+        calls.push(`push ${hash}`);
+        this.state = state;
+        win.location.hash = hash;
+      },
+      back: () => calls.push('back'),
+      replaceState: (_s, _t, url) => calls.push(`replace ${url}`),
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const entry = hashEntry(win);
+  assert.equal(entry.current(), false);
+  entry.enter();
+  assert.equal(entry.current(), true);
+  entry.leave();
+  // Opened on #history (a reload): nothing of ours to go back to.
+  win.history.state = null;
+  entry.leave();
+  assert.deepEqual(calls, ['push #history', 'back', 'replace /inbox.html']);
 });

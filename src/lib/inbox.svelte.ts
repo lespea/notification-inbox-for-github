@@ -6,7 +6,8 @@ import { ApiError, type GitHub, pollDue, runPool } from './api';
 import type { AccountSummary } from './auth';
 import { Enricher, infoKey } from './enrich';
 import { fetchInbox } from './fetch-inbox';
-import { accountInUse, githubFor, recorder } from './inbox-api';
+import { host } from './host';
+import { accountInUse, apiAccess, githubFor, openTab, recorder } from './inbox-api';
 import { fetchPeek, type Peek } from './peek';
 import {
   addOpened,
@@ -313,14 +314,14 @@ class Inbox {
    * X-Poll-Interval it answered the last load with is over.
    */
   #poll() {
-    if (document.visibilityState === 'hidden') return;
+    if (!host().visible()) return;
     if (this.#gh && !pollDue(this.#gh.pollAgainAt)) return;
     this.load(false);
   }
 
   /** The background's badge poll found the unread list changed: a hidden tab, which doesn't poll, loads. */
   unreadChanged() {
-    if (document.visibilityState === 'hidden') this.load(false);
+    if (!host().visible()) this.load(false);
   }
 
   /**
@@ -449,7 +450,7 @@ class Inbox {
     // same TypeError, see api-relay.ts.) A host permission revoked in about:addons looks exactly like
     // being offline, and it is the one cause this page can tell apart, by asking Firefox. The page
     // can't ask for the permission itself (that needs a click on the settings page).
-    if (e instanceof TypeError && !(await this.#apiAccess())) {
+    if (e instanceof TypeError && !(await apiAccess())) {
       return {
         text: `${what}: the extension is not allowed to access api.github.com. `,
         settingsLink: 'Open settings',
@@ -458,15 +459,6 @@ class Inbox {
       };
     }
     return { text: `${what}: ${failureText(e)}.${since}`, retry: true };
-  }
-
-  /** Whether Firefox lets this extension reach the API. If it can't say, assume it does. */
-  async #apiAccess(): Promise<boolean> {
-    try {
-      return await browser.permissions.contains({ origins: ['https://api.github.com/*'] });
-    } catch {
-      return true;
-    }
   }
 
   /** The threads listed even when read: opened ones (done workflow) and restored ones. */
@@ -548,7 +540,11 @@ class Inbox {
   setFocus(id: string | null, scroll = true) {
     this.focusId = id;
     if (scroll && id) {
-      tick().then(() => document.querySelector(`[data-row="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }));
+      tick().then(() =>
+        host()
+          .root.querySelector(`[data-row="${CSS.escape(id)}"]`)
+          ?.scrollIntoView({ block: 'nearest' }),
+      );
     }
   }
 
@@ -1011,7 +1007,7 @@ class Inbox {
   async open(id: string, background: boolean) {
     const n = this.items[id];
     if (!n) return;
-    await browser.tabs.create({ url: this.rowUrl(n), active: !background });
+    await openTab(this.rowUrl(n), !background);
     this.opened(id);
   }
 

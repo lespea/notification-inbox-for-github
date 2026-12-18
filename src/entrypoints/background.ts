@@ -6,8 +6,16 @@ import { ACCOUNT_CHANGED, accountKey, accountSummary } from '../lib/auth';
 import { openHistory, pruneStoredHistory, sha256 } from '../lib/history';
 import { HISTORY_MESSAGE } from '../lib/history-relay';
 import { type HistoryAccount, HistoryService } from '../lib/history-service';
+import {
+  API_ACCESS_MESSAGE,
+  CREDENTIALS_CHANGED_MESSAGE,
+  checkOpenTab,
+  INBOX_FOCUSED_MESSAGE,
+  OPEN_TAB_MESSAGE,
+  UNREAD_CHANGED_MESSAGE,
+} from '../lib/inbox-relay';
 import { getAccountSummary, getCredential, onCredentialsChanged, savePat, tokenSource } from '../lib/session';
-import { getSettings, inboxUrl, openSettingsTab } from '../lib/settings';
+import { getSettings, inboxUrl, openSettingsTab, settingsUrl } from '../lib/settings';
 
 const ALARM = 'poll';
 /**
@@ -34,6 +42,8 @@ type Message =
   | { type: 'open-inbox'; newTab?: boolean; replace?: boolean }
   | { type: 'badge'; count: number }
   | { type: 'poll' }
+  | { type: typeof OPEN_TAB_MESSAGE }
+  | { type: typeof API_ACCESS_MESSAGE }
   | { type: typeof API_MESSAGE }
   | { type: typeof ACCOUNT_MESSAGE }
   | { type: typeof HISTORY_MESSAGE };
@@ -110,9 +120,7 @@ async function poll({ fresh = false, timed = false } = {}) {
     setBadge(polled.last.count);
     // Inbox tabs that are hidden don't poll; this is how they hear that there is something new.
     // (After a change of credentials every tab loads again by itself.)
-    if (polled.changed && !fresh) {
-      browser.runtime.sendMessage({ type: 'unread-changed' }).catch(() => {}); // no inbox tab: nobody listening
-    }
+    if (polled.changed && !fresh) tellInboxes({ type: UNREAD_CHANGED_MESSAGE });
   } catch (e) {
     console.warn('poll failed', e);
     // Rejected token, or a sign-in GitHub no longer renews: the user has to act (settings).
@@ -214,14 +222,70 @@ const history = new HistoryService({
   now: () => Date.now(),
 });
 
-/** Focus an existing inbox tab if there is one, otherwise open a new one. */
-async function openInbox() {
+/** Where an inbox may be drawn in github.com's own page (by the content script). */
+const IN_PAGE_INBOX = 'https://github.com/notifications';
+
+/**
+ * The tabs an inbox may be in: the extension's inbox page (`ownPages`), and github.com's
+ * notifications page (`inPage`). Found by address, which this page may read without the "tabs"
+ * permission: its own pages', and github.com's through the host permission.
+ */
+async function inboxTabs({ ownPages = true, inPage = true } = {}): Promise<Browser.tabs.Tab[]> {
+  const page = inboxUrl();
+  const isInPage = (url: string) => url === IN_PAGE_INBOX || /^[/?#]/.test(url.slice(IN_PAGE_INBOX.length));
+  return (await browser.tabs.query({})).filter(
+    (t) =>
+      t.url != null &&
+      ((ownPages && t.url.startsWith(page)) || (inPage && t.url.startsWith(IN_PAGE_INBOX) && isInPage(t.url))),
+  );
+}
+
+/**
+ * Tell every inbox something. A message to a tab reaches an extension page and a content script
+ * alike, so this is one way to both kinds of inbox. A tab with nothing listening (GitHub's page
+ * without the inbox drawn in it) just doesn't answer.
+ */
+async function tellInboxes(message: { type: string }, which?: { ownPages?: boolean; inPage?: boolean }) {
   try {
-    if (await browser.runtime.sendMessage({ type: 'focus-inbox' })) return;
-  } catch {
-    // no inbox page listening
+    for (const tab of await inboxTabs(which)) {
+      if (tab.id != null) browser.tabs.sendMessage(tab.id, message).catch(() => {});
+    }
+  } catch (e) {
+    console.warn('could not reach the inbox tabs', e);
   }
-  await browser.tabs.create({ url: inboxUrl() });
+}
+
+/**
+ * Bring an inbox page to the front if there is one (the one in front in its window, else the one
+ * used last), otherwise open a new one. The inbox brought to the front is told, and loads.
+ */
+async function openInbox() {
+  const tabs = await inboxTabs({ inPage: false });
+  const tab = tabs.find((t) => t.active) ?? tabs.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
+  if (tab?.id == null) {
+    await browser.tabs.create({ url: inboxUrl() });
+    return;
+  }
+  await browser.tabs.update(tab.id, { active: true });
+  if (tab.windowId != null) await browser.windows.update(tab.windowId, { focused: true });
+  browser.tabs.sendMessage(tab.id, { type: INBOX_FOCUSED_MESSAGE }).catch(() => {});
+}
+
+/**
+ * Open the tab an inbox asked for (checkOpenTab says which) in the inbox's window. From an inbox
+ * drawn in github.com, as the tab's opener: Firefox then places it next to that tab and opens it in
+ * the same container (it would otherwise go to the default one; cookieStoreId would need the
+ * "cookies" permission). From the extension's own page it goes at the end of the window, as when
+ * that page opened tabs itself.
+ */
+async function openTabFor(raw: unknown, sender: Browser.runtime.MessageSender): Promise<true> {
+  const want = checkOpenTab(raw);
+  const where: Browser.tabs.CreateProperties = {};
+  if (sender.tab?.windowId != null) where.windowId = sender.tab.windowId;
+  if (sender.tab?.id != null && !fromOwnPage(sender)) where.openerTabId = sender.tab.id;
+  if ('page' in want) await browser.tabs.create({ url: settingsUrl(), ...where });
+  else await browser.tabs.create({ url: want.url, active: want.active, ...where });
+  return true;
 }
 
 export default defineBackground(() => {
@@ -251,8 +315,12 @@ export default defineBackground(() => {
       history.clear().catch((e) => console.warn('history: could not delete the history', e));
     }
   });
-  // Signed in or out, a token saved or removed, or the sign-in was renewed or has lapsed.
-  onCredentialsChanged(() => poll({ fresh: true }));
+  // Signed in or out, a token saved or removed, or the sign-in was renewed or has lapsed. The
+  // inboxes drawn in github.com are told (the extension's own pages hear it from storage.session).
+  onCredentialsChanged(() => {
+    poll({ fresh: true });
+    tellInboxes({ type: CREDENTIALS_CHANGED_MESSAGE }, { ownPages: false });
+  });
 
   browser.action.onClicked.addListener(() => openInbox());
 
@@ -274,12 +342,24 @@ export default defineBackground(() => {
         if (msg.replace === true) props.loadReplace = true;
         return browser.tabs.update(sender.tab.id, props);
       }
-      case 'badge': // from the inbox page after it changes things; never from a content script
-        if (fromOwnPage(sender) && isBadgeCount(msg.count)) setBadge(msg.count);
+      // From an inbox after it changes things, wherever it is drawn. So a github.com page's process
+      // can set it too: all it can do is show a wrong number until the next poll or inbox update
+      // (minutes at most), which tells it nothing and costs nothing.
+      case 'badge':
+        if (isBadgeCount(msg.count)) setBadge(msg.count);
         return;
-      case 'poll': // extension pages only
+      // Extension pages only (no inbox sends it; tests/firefox.mjs does): each one is a request to
+      // GitHub with the token, which a web page's process should not be able to send at will.
+      case 'poll':
         if (fromOwnPage(sender)) return poll();
         return;
+      // An inbox opens a thread or the settings. Only github.com pages and the settings page are
+      // opened (checkOpenTab), which a github.com page could open by itself anyway.
+      case OPEN_TAB_MESSAGE:
+        return openTabFor(raw, sender);
+      // Whether the API can be reached (the inbox's notice when it can't): nothing to hide.
+      case API_ACCESS_MESSAGE:
+        return browser.permissions.contains({ origins: ['https://api.github.com/*'] });
       // The inbox's GitHub requests and whose account it is. Taken from any of the extension's
       // contexts: the inbox page now, and the inbox drawn in github.com by the content script
       // later. So the sender proves nothing, and what may be sent is decided by the request alone

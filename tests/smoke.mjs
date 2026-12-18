@@ -208,10 +208,10 @@ const answer = async (listeners, message, sender) => {
   // A listener that rejects makes sendMessage reject with its message (as Firefox does).
   return structuredClone(await Promise.race(answers));
 };
-const runtime = (listeners, sendTo, senderUrl) => ({
+const runtime = (listeners, sendTo, sender) => ({
   id: 'smoke@test',
   getURL: (p) => `${EXT}${p.replace(/^\//, '')}`,
-  sendMessage: (m) => deliver(sendTo, m, { id: 'smoke@test', url: senderUrl }),
+  sendMessage: (m) => deliver(sendTo, m, { id: 'smoke@test', ...sender }),
   onMessage: {
     addListener: (l) => listeners.add(l),
     removeListener: (l) => listeners.delete(l),
@@ -225,7 +225,14 @@ const storageApi = (listeners) => ({
     removeListener: (l) => listeners.delete(l),
   },
 });
-const pageRuntime = runtime(messageListeners, backgroundListeners, `${EXT}inbox.html`);
+// The inbox page, in a tab, as Firefox describes it to the background.
+const pageRuntime = runtime(messageListeners, backgroundListeners, {
+  url: `${EXT}inbox.html`,
+  tab: { id: 7, windowId: 1 },
+});
+// Only what a content script has too (runtime messages, storage.local and its changes), and
+// storage.session, which the extension page's host (inbox/page-host.ts) reads for itself: the inbox
+// must run without the rest (tabs, permissions…), which the background has instead.
 const pageBrowser = {
   runtime: {
     ...pageRuntime,
@@ -233,23 +240,14 @@ const pageBrowser = {
       if (m?.type === 'badge') badges.push(m.count);
       return pageRuntime.sendMessage(m);
     },
-    openOptionsPage() {},
   },
   storage: storageApi(storageListeners),
-  tabs: {
-    create: async (o) => {
-      mutations.push(`TAB ${o.url} active=${o.active}`);
-    },
-  },
-  permissions: {
-    contains: async ({ origins }) => apiPermission || !origins.includes('https://api.github.com/*'),
-  },
 };
 /** Ignore a registration: what the background does on its own (below) is not under test here. */
 const inert = { addListener() {}, removeListener() {} };
 const backgroundBrowser = {
   runtime: {
-    ...runtime(backgroundListeners, messageListeners, `${EXT}background.html`),
+    ...runtime(backgroundListeners, messageListeners, { url: `${EXT}background.html` }),
     onInstalled: inert,
     onStartup: inert,
   },
@@ -259,7 +257,16 @@ const backgroundBrowser = {
   storage: storageApi(new Set()),
   alarms: { get: async () => undefined, create() {}, onAlarm: inert },
   action: { setBadgeText() {}, setBadgeBackgroundColor() {}, setBadgeTextColor() {}, onClicked: inert },
-  tabs: { create: async () => {}, update: async () => {} },
+  // The tabs the inbox asks it to open (inbox-relay.ts).
+  tabs: {
+    create: async (o) => {
+      mutations.push(`TAB ${o.url} active=${o.active}`);
+    },
+    update: async () => {},
+  },
+  permissions: {
+    contains: async ({ origins }) => apiPermission || !origins.includes('https://api.github.com/*'),
+  },
 };
 // The built scripts take `browser` from the global when they load: the background is loaded with
 // its own, then the page with the page's.

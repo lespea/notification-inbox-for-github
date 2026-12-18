@@ -2,8 +2,16 @@
    scanning it made the CSS differ between this repo and a rebuild from that zip. */
 @import 'tailwindcss' source('..');
 
-/* GitHub-like palette; follows the OS light/dark setting. */
-:root {
+/*
+ * GitHub-like palette. On the document (the extension's pages) and on a shadow root's host (the
+ * inbox drawn in a github.com page) it follows the OS's light/dark setting. The element the app is
+ * drawn in may take one regardless of the OS with data-color-mode="light" or "dark", as GitHub's
+ * own theme says in its page (an attribute for that element only, not for :root or :host, whose
+ * OS rule below would win over its "light").
+ */
+:root,
+:host,
+[data-color-mode='light'] {
   --gh-bg: #ffffff;
   --gh-bg-sub: #f6f8fa;
   --gh-bg-hover: #f3f6f9;
@@ -21,7 +29,8 @@
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root,
+  :host {
     --gh-bg: #0d1117;
     --gh-bg-sub: #151b23;
     --gh-bg-hover: #1a2029;
@@ -38,6 +47,24 @@
     --gh-danger-fg: #ffa198;
     color-scheme: dark;
   }
+}
+/* The dark palette again (as above), for the element that asks for it. */
+[data-color-mode='dark'] {
+  --gh-bg: #0d1117;
+  --gh-bg-sub: #151b23;
+  --gh-bg-hover: #1a2029;
+  --gh-bg-sel: #122d42;
+  --gh-fg: #e6edf3;
+  --gh-fg-muted: #9198a1;
+  --gh-border: #3d444d;
+  --gh-accent: #4493f8;
+  --gh-open: #3fb950;
+  --gh-merged: #a371f7;
+  --gh-closed: #f85149;
+  --gh-neutral: #9198a1;
+  --gh-danger-bg: #3c1618;
+  --gh-danger-fg: #ffa198;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -67,7 +94,9 @@
 }
 
 @layer base {
-  body {
+  /* What the app is drawn in: the extension page's body, or its container in a shadow root. */
+  body,
+  [data-inbox-root] {
     @apply bg-canvas text-fg font-sans text-sm;
   }
   a {
