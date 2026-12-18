@@ -2,6 +2,8 @@
 
 A replacement for `github.com/notifications`, built on the GitHub API. Desktop Firefox only.
 
+**[Install it from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/notification-inbox-for-github/)**
+
 - **Every unread notification**, grouped by repo (latest activity first), with no 25-item cap. A
   repo shows up to 25 rows (configurable) before "show N more".
 - **Two workflows**: **Done** (default; GitHub's archive flow, with no "mark read" anywhere) or
@@ -65,7 +67,8 @@ A replacement for `github.com/notifications`, built on the GitHub API. Desktop F
 
 ## Setup
 
-1. Open the settings page. It opens on install; later, use **Settings** in the inbox or the add-on's
+1. [Install the add-on](https://addons.mozilla.org/firefox/addon/notification-inbox-for-github/) and
+   open its settings page. It opens on install; later, use **Settings** in the inbox or the add-on's
    **Preferences** in `about:addons`.
 2. Click **Sign in with GitHub**, copy the code, paste it at `github.com/login/device` and authorize
    the extension. Only ever enter a code that this page showed you.
@@ -187,7 +190,8 @@ and the fixture e2e tests on Firefox release and Developer Edition.
 
 ### Installing an unsigned build
 
-Developer Edition and Nightly can install unsigned add-ons permanently:
+To use a build of your own instead of the one on AMO: Developer Edition and Nightly can install
+unsigned add-ons permanently.
 
 1. `about:config` → set `xpinstall.signatures.required` to `false`
 2. `just xpi` (or `just xpi ~/Downloads` if your Firefox is sandboxed and only sees some folders)
