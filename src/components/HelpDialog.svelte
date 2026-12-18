@@ -25,8 +25,9 @@
   const ALL_KEYS: [string[], string][] = [
     [['j', 'k'], 'Next / previous notification'],
     [['J', 'K'], 'Next / previous repo'],
-    [['Enter'], 'Open (new tab)'],
-    [['o'], 'Open in background tab'],
+    [['Enter'], 'Open, as a click does (in a background tab if the settings say so)'],
+    [['Shift+Enter'], 'Open and go to the tab'],
+    [['o'], 'Open in a background tab'],
     [['p'], 'Peek: what was said last, labels, checks (stays with the focused row)'],
     [['x'], 'Select / deselect'],
     [['*'], 'Select all visible / none'],

@@ -538,6 +538,27 @@ step(
   // Enter opens the focused row, unless a button or link has the keyboard focus: then it is theirs.
   await press('Enter');
   step('Enter opens the focused row', tabs() === before + 1 && mutations.at(-1).endsWith('active=true'));
+  // With "open in a background tab" on, Enter does what a click does; Shift+Enter goes to the tab.
+  await storage.set({ openInBackground: true });
+  await wait(50);
+  before = tabs();
+  await press('Enter');
+  step(
+    'Enter opens in the background when the settings say so',
+    tabs() === before + 1 && mutations.at(-1).endsWith('active=false'),
+  );
+  await press('Enter', { shiftKey: true });
+  step('Shift+Enter goes to the tab anyway', tabs() === before + 2 && mutations.at(-1).endsWith('active=true'));
+  await press('o');
+  step('o is still the background', tabs() === before + 3 && mutations.at(-1).endsWith('active=false'));
+  await storage.set({ openInBackground: false });
+  await wait(50);
+  before = tabs();
+  await press('Enter', { shiftKey: true });
+  step(
+    'Shift+Enter goes to the tab with the setting off too',
+    tabs() === before + 1 && mutations.at(-1).endsWith('active=true'),
+  );
   const keyOn = async (el, key) => {
     const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
     el.dispatchEvent(e);
@@ -888,7 +909,9 @@ if (fake) {
   await press('Enter');
   step(
     'Enter opens the focused thread',
-    mutations.length === sent + 1 && mutations.at(-1).startsWith(`TAB ${historyRows()[1].querySelector('a').href}`),
+    mutations.length === sent + 1 &&
+      mutations.at(-1).startsWith(`TAB ${historyRows()[1].querySelector('a').href}`) &&
+      mutations.at(-1).endsWith('active=true'),
   );
 
   const search = $('[data-history] input[type=search]');

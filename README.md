@@ -39,9 +39,10 @@ A replacement for `github.com/notifications` built on the GitHub API:
 - Click anywhere on a row to open it (new tab, or background per settings); Ctrl/⌘-click or
   middle-click opens it in the background.
 - Filter chips (reason, type) and a text filter (title, repo, `#123`).
-- Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background), `p` (peek), `x`, `*`, `r`, `R`,
-  `e`, `E`, `A` (done for everything listed; asks first above 25 threads), `m`, `u` (undo), `h`
-  (history), `z`/`Z`, `/`, `.`, `?`. Capitals are Shift + the letter; Caps Lock changes nothing.
+- Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background; `Enter` follows the background-tab
+  setting, `Shift+Enter` goes to the tab), `p` (peek), `x`, `*`, `r`, `R`, `e`, `E`, `A` (done for
+  everything listed; asks first above 25 threads), `m`, `u` (undo), `h` (history), `z`/`Z`, `/`,
+  `.`, `?`. Capitals are Shift + the letter; Caps Lock changes nothing.
 - A selection counts only what the filters show: selected rows a filter hides are neither counted
   nor acted on (`e`, `m`, `r` act on the focused row if no selected row is shown), and are selected
   again when the filter is cleared.

@@ -285,7 +285,8 @@
         bind:checked={s.openInBackground}
         onchange={() => save({ openInBackground: s.openInBackground })}
       />
-      Clicking a notification opens it in a background tab
+      Clicking a notification, or pressing <kbd>Enter</kbd> on it, opens it in a background tab (<kbd>Shift</kbd>
+      <kbd>Enter</kbd> goes to the tab)
     </label>
     <label class="block">
       Show up to

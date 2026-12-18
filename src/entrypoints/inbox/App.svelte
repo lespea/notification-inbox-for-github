@@ -58,14 +58,20 @@
     return inbox.markAllDone(ids);
   }
 
-  const KEYS: Record<string, () => unknown> = {
+  /**
+   * Enter opens a row as a click on it does: in the background if the settings say so. With Shift
+   * it comes to the front whatever they say (o is always the background).
+   */
+  const enterInBackground = (e: KeyboardEvent) => !e.shiftKey && inbox.settings.openInBackground;
+
+  const KEYS: Record<string, (e: KeyboardEvent) => unknown> = {
     j: () => inbox.moveFocus(1),
     k: () => inbox.moveFocus(-1),
     ArrowDown: () => inbox.moveFocus(1),
     ArrowUp: () => inbox.moveFocus(-1),
     J: () => inbox.moveGroup(1),
     K: () => inbox.moveGroup(-1),
-    Enter: () => inbox.focusId && inbox.open(inbox.focusId, false),
+    Enter: (e) => inbox.focusId && inbox.open(inbox.focusId, enterInBackground(e)),
     o: () => inbox.focusId && inbox.open(inbox.focusId, true),
     x: () => inbox.focusId && inbox.toggleSelect(inbox.focusId),
     '*': () => inbox.selectAllToggle(),
@@ -103,12 +109,12 @@
     const rec = historyView.focused();
     if (rec) historyView.openRecord(rec, background);
   };
-  const HISTORY_KEYS: Record<string, () => unknown> = {
+  const HISTORY_KEYS: Record<string, (e: KeyboardEvent) => unknown> = {
     j: () => historyView.moveFocus(1),
     k: () => historyView.moveFocus(-1),
     ArrowDown: () => historyView.moveFocus(1),
     ArrowUp: () => historyView.moveFocus(-1),
-    Enter: () => openFocused(false),
+    Enter: (e) => openFocused(enterInBackground(e)),
     o: () => openFocused(true),
     u: () => inbox.undo(),
     '/': () => historyEl?.focusSearch(),
@@ -139,7 +145,7 @@
     const fn = (showingHistory ? HISTORY_KEYS : KEYS)[shortcutKey(e)];
     if (fn) {
       e.preventDefault();
-      fn();
+      fn(e);
     }
   }
 
