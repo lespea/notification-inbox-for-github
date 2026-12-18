@@ -22,6 +22,7 @@ import {
   mergeSighting,
   openHistory,
   pruneHistory,
+  pruneStoredHistory,
   recordInfo,
   recordSeen,
   recordStamp,
@@ -242,6 +243,63 @@ test('pruneHistory() enforces the cap, least recently seen first', async () => {
   // Age first, then the cap on what remains.
   assert.equal(await pruneHistory(db, { maxAgeMs: 92, cap: 1 }, T0 + 100), 3);
   assert.deepEqual(await historyStats(db), { count: 1, oldest: T0 + 9 });
+});
+
+/** An IDBFactory that hands out `factory`'s connections and keeps them, to check they were closed. */
+const watched = (factory) => {
+  const opened = [];
+  return {
+    opened,
+    open(...args) {
+      const req = factory.open(...args);
+      req.addEventListener('success', () => opened.push(req.result));
+      return req;
+    },
+  };
+};
+const isClosed = (db) => {
+  try {
+    db.transaction(['threads']);
+    return false;
+  } catch (e) {
+    return e.name === 'InvalidStateError';
+  }
+};
+
+test('pruneStoredHistory() applies the days setting, then closes the database', async () => {
+  const factory = new IDBFactory();
+  const db = await openHistory(factory);
+  await recordSeen(db, 'octocat', [seen({ id: 'old' })], T0 - 31 * DAY_MS);
+  await recordSeen(db, 'hubot', [seen({ id: 'recent' })], T0 - 29 * DAY_MS);
+  const spy = watched(factory);
+  assert.equal(await pruneStoredHistory({ historyEnabled: true, historyDays: 30 }, T0, spy), 1);
+  assert.equal(spy.opened.length, 1);
+  assert.ok(isClosed(spy.opened[0]), 'its own connection is closed again');
+  assert.deepEqual(await historyStats(db), { count: 1, oldest: T0 - 29 * DAY_MS });
+  // A setting that is not a number counts as the default (365 days); out of bounds, as the bound.
+  await recordSeen(db, 'octocat', [seen({ id: 'year-old' })], T0 - 366 * DAY_MS);
+  assert.equal(await pruneStoredHistory({ historyEnabled: true, historyDays: 'x' }, T0, factory), 1);
+  assert.equal(await pruneStoredHistory({ historyEnabled: true, historyDays: 0 }, T0, factory), 1, '1 day at least');
+  assert.deepEqual(await historyStats(db), { count: 0, oldest: null });
+});
+
+test('pruneStoredHistory() with the history off opens nothing and deletes nothing', async () => {
+  const factory = new IDBFactory();
+  const db = await openHistory(factory);
+  await recordSeen(db, 'octocat', [seen()], T0 - 3000 * DAY_MS);
+  const spy = watched(factory);
+  assert.equal(await pruneStoredHistory({ historyEnabled: false, historyDays: 1 }, T0, spy), 0);
+  assert.equal(spy.opened.length, 0);
+  assert.equal((await historyStats(db)).count, 1);
+});
+
+test('pruneStoredHistory() rejects where IndexedDB refuses, for the caller to log', async () => {
+  const refusing = {
+    open() {
+      throw new DOMException('not in private browsing', 'InvalidStateError');
+    },
+  };
+  await assert.rejects(pruneStoredHistory({ historyEnabled: true, historyDays: 30 }, T0, refusing), /private/);
 });
 
 test('clearHistory() deletes every account and the remembered login', async () => {

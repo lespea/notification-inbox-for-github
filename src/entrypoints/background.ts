@@ -1,10 +1,17 @@
 import { type Browser, browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { GitHub, type LastPoll, pollUnread } from '../lib/api';
+import { pruneStoredHistory } from '../lib/history';
 import { getCredential, onCredentialsChanged, savePat, tokenSource } from '../lib/session';
 import { getSettings, inboxUrl, openSettingsTab } from '../lib/settings';
 
 const ALARM = 'poll';
+/**
+ * The history's retention, about once a day. A separate alarm from the poll's, which is recreated
+ * whenever the poll interval changes: that would keep pushing this one back.
+ */
+const PRUNE_ALARM = 'prune-history';
+const PRUNE_MINUTES = 24 * 60;
 /**
  * storage.session key: the last poll's answer (a count and the ETag of the list it was counted
  * from), which makes the next poll a conditional request, and when GitHub wants to be polled again.
@@ -37,6 +44,31 @@ async function ensureAlarm(reset = false) {
   const existing = await browser.alarms.get(ALARM);
   if (reset || !existing || existing.periodInMinutes !== pollMinutes) {
     browser.alarms.create(ALARM, { periodInMinutes: Math.max(1, pollMinutes), delayInMinutes: 0.05 });
+  }
+}
+
+/**
+ * Only created when missing, so each time this page wakes up it doesn't postpone the next run (and
+ * after a restart that didn't keep it, it is simply created again). The first run comes a few
+ * minutes after it is created, out of the way of startup.
+ */
+async function ensurePruneAlarm() {
+  if (!(await browser.alarms.get(PRUNE_ALARM))) {
+    browser.alarms.create(PRUNE_ALARM, { delayInMinutes: 5, periodInMinutes: PRUNE_MINUTES });
+  }
+}
+
+/**
+ * Apply the "keep for N days" setting (and the size cap) to the history, whether or not an inbox
+ * tab ever opens: signed out, the inbox records nothing and so never prunes either.
+ */
+async function applyRetention() {
+  try {
+    const removed = await pruneStoredHistory(await getSettings(), Date.now());
+    if (removed) console.info(`history: ${removed} thread(s) past the retention removed`);
+  } catch (e) {
+    // No IndexedDB here (some private-browsing setups): then there is no history to prune.
+    console.warn('history: retention could not run', e);
   }
 }
 
@@ -120,6 +152,7 @@ export default defineBackground(() => {
   // this page (once), which matters when the poll is renewing the sign-in.
   browser.alarms.onAlarm.addListener((a) => {
     if (a.name === ALARM) return poll({ timed: true });
+    if (a.name === PRUNE_ALARM) return applyRetention();
   });
 
   browser.storage.onChanged.addListener((changes, area) => {
@@ -159,4 +192,5 @@ export default defineBackground(() => {
   });
 
   ensureAlarm();
+  ensurePruneAlarm();
 });

@@ -333,6 +333,23 @@ if (fixtures) {
     ),
   );
 }
+/** The history database's records as JSON, read in the page; [] if the page hasn't created it. */
+const historyRecords = async () =>
+  JSON.parse(
+    await evaluate(`new Promise((resolve) => {
+      const req = indexedDB.open('history');
+      req.onupgradeneeded = () => req.transaction.abort(); // didn't exist: don't create it here
+      req.onerror = () => resolve('[]');
+      req.onsuccess = () => {
+        const db = req.result;
+        const all = db.transaction('threads').objectStore('threads').getAll();
+        all.onsuccess = () => {
+          db.close();
+          resolve(JSON.stringify(all.result));
+        };
+      };
+    })`),
+  );
 const historySection = `document.querySelector('[data-history-settings]')`;
 step(
   'options page: history section right after the account and token sections, on by default, says what is stored where',
@@ -408,6 +425,23 @@ step(
   badBadges.join(', '),
 );
 console.log(`  screenshot: ${await screenshot('options')}`);
+// One thread in the history (the settings page has created the database by now), so removing the
+// token, which signs out of everything, has some to mention.
+await evaluate(`new Promise((resolve, reject) => {
+  const req = indexedDB.open('history');
+  req.onerror = () => reject(req.error);
+  req.onsuccess = () => {
+    const db = req.result;
+    const tx = db.transaction('threads', 'readwrite');
+    tx.objectStore('threads').put({
+      account: 'octocat', id: 'seeded', repo: 'acme/secret', title: 'Private plans', type: 'Issue', number: 1,
+      reason: 'mention', url: 'https://github.com/acme/secret/issues/1', updatedAt: new Date().toISOString(),
+      firstSeen: Date.now(), lastSeen: Date.now(),
+    });
+    tx.oncomplete = () => (db.close(), resolve(true));
+    tx.onerror = () => reject(tx.error);
+  };
+})`);
 await clickButton('Remove token');
 step(
   'Remove token clears the token, the hint and the status',
@@ -416,8 +450,30 @@ step(
     5000,
   )) && (await storedToken()) === '',
 );
-// Put it back for the rest of the run.
+const tokenNotice = `document.querySelector('[data-pat] [data-leftover-history]')`;
+step(
+  '...and, signed out of everything now, says the history is still stored',
+  await until(
+    `!!${tokenNotice}?.querySelector('[data-signed-out-history]')?.textContent.includes('1 thread(s)')`,
+    5000,
+  ),
+);
+const clickInTokenNotice = (label) =>
+  evaluate(
+    `([...${tokenNotice}.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)}).click(), true)`,
+  );
+await clickInTokenNotice('Delete the history');
+await until(`!!${tokenNotice}.querySelector('[data-signed-out-confirm]')`, 3000);
+await clickInTokenNotice('Delete');
+step(
+  '...deletes it from there, and the history section below shows it',
+  (await until(`${tokenNotice}.textContent.includes('was deleted')`, 5000)) &&
+    (await until(`${historySection}.textContent.includes('Nothing stored')`, 5000)) &&
+    (await historyRecords()).length === 0,
+);
+// Put it back for the rest of the run: a credential again, so the notice goes.
 await setStored({ token: savedToken });
+step('...and the notice goes once a credential is back', await until(`!${tokenNotice}`, 5000));
 await wait(300);
 
 // ---------------------------------------------------------------- inbox
@@ -786,23 +842,6 @@ if (legacyOpened) {
 }
 // ---------------------------------------------------------------- history (real IndexedDB)
 
-/** The history database's records as JSON, read in the page; [] if the page hasn't created it. */
-const historyRecords = async () =>
-  JSON.parse(
-    await evaluate(`new Promise((resolve) => {
-      const req = indexedDB.open('history');
-      req.onupgradeneeded = () => req.transaction.abort(); // didn't exist: don't create it here
-      req.onerror = () => resolve('[]');
-      req.onsuccess = () => {
-        const db = req.result;
-        const all = db.transaction('threads').objectStore('threads').getAll();
-        all.onsuccess = () => {
-          db.close();
-          resolve(JSON.stringify(all.result));
-        };
-      };
-    })`),
-  );
 const typeKeys = async (text) => {
   for (const ch of text) await key(ch);
   await wait(300); // the search waits for a pause in typing
@@ -1251,6 +1290,49 @@ if (netFake) {
       )),
   );
   step('...and the badge clears', await until(`browser.action.getBadgeText({}).then((t) => t === '')`, 10_000));
+
+  // The history outlives the sign-out: the notice says so, and deletes it on request (asking first).
+  const leftBehind = (await historyRecords()).length;
+  const signedOutText = `(document.querySelector('[data-signed-out-history]')?.textContent.replace(/\\s+/g, ' ') ?? '')`;
+  step(
+    '...and says the history is still stored, with its private-repository titles, until deleted or aged out',
+    leftBehind > 0 &&
+      (await until(`${signedOutText}.includes('${leftBehind} thread(s)')`, 5000)) &&
+      /private repositories/.test(await evaluate(signedOutText)) &&
+      /until you delete it, or until a thread has gone 365 day\(s\)/.test(await evaluate(signedOutText)),
+    `${leftBehind} records`,
+  );
+  console.log(`  screenshot: ${await screenshot('options-signed-out-history')}`);
+  const clickInNotice = (label) =>
+    evaluate(
+      `([...document.querySelectorAll('[data-signed-out] button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)}).click(), true)`,
+    );
+  await clickInNotice('Delete the history');
+  step(
+    '...Delete the history asks first, in the page',
+    await until(
+      `!!document.querySelector('[data-signed-out-confirm]')?.textContent.includes('Delete all ${leftBehind} thread(s)')`,
+      3000,
+    ),
+  );
+  await clickInNotice('Cancel');
+  await wait(200);
+  step(
+    '...Cancel keeps it',
+    (await evaluate(`!document.querySelector('[data-signed-out-confirm]')`)) &&
+      (await historyRecords()).length === leftBehind,
+  );
+  await clickInNotice('Delete the history');
+  await until(`!!document.querySelector('[data-signed-out-confirm]')`, 3000);
+  await clickInNotice('Delete');
+  step(
+    '...Delete deletes it, and the history section below shows it at once',
+    (await until(`!!document.querySelector('[data-signed-out-deleted]')?.textContent.includes('was deleted')`, 5000)) &&
+      (await until(`${historySection}.textContent.includes('Nothing stored')`, 5000)) &&
+      (await evaluate(`!document.querySelector('[data-signed-out-history]')`)) &&
+      (await historyRecords()).length === 0 &&
+      (await evaluate(`browser.storage.local.get('historyEnabled').then((r) => r.historyEnabled !== false)`)),
+  );
 }
 
 // Fixtures: nothing below needs the token, and the settings page embedded in about:addons (last

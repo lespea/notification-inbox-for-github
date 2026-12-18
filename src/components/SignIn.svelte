@@ -1,11 +1,13 @@
 <script lang="ts">
   // The settings page's account section: "Sign in with GitHub" (OAuth device flow), the signed-in
   // state and sign out. It never holds a stored token: session.ts hands it the account without them.
+  // Signing out leaves the notification history alone; the notice says it is there (LeftoverHistory).
   import { onMount } from 'svelte';
   import { GitHub } from '../lib/api';
   import type { AccountInfo } from '../lib/auth';
   import { AUTHORIZATION_URL, pollForToken, requestDeviceCode, signInErrorText, VERIFICATION_URL } from '../lib/oauth';
   import { completeSignIn, getAccount, onCredentialsChanged, signOut, tokenSource } from '../lib/session';
+  import LeftoverHistory from './LeftoverHistory.svelte';
 
   interface Props {
     /** Firefox has granted the host permissions (sign-in needs github.com). */
@@ -18,8 +20,12 @@
     hasPat: boolean;
     /** Called after signing in, which removed the pasted token. */
     onSignedIn?: () => void;
+    /** Changes when another part of the page deleted the history. */
+    historyRev?: number;
+    /** Called after the sign-out notice deleted the history. */
+    onHistoryDeleted?: () => void;
   }
-  let { hasPerms, checkPerms, grant, hasPat, onSignedIn }: Props = $props();
+  let { hasPerms, checkPerms, grant, hasPat, onSignedIn, historyRev = 0, onHistoryDeleted }: Props = $props();
 
   type Phase =
     | { name: 'idle' }
@@ -222,13 +228,16 @@
   {/if}
 
   {#if signedOut && !oauth}
-    <p class="mb-3 rounded-md border border-line bg-subtle p-3 text-[0.875rem]" data-signed-out>
-      Signed out: the tokens stored in this browser were deleted. The extension can't revoke them on GitHub (that takes
-      a client secret, which an extension can't keep), so the authorization is still listed there, and the deleted tokens
-      would keep working for anyone who had a copy.
-      <a href={AUTHORIZATION_URL} target="_blank" rel="noopener">Revoke it on GitHub →</a>
-      That signs the extension out in every browser profile where you used it.
-    </p>
+    <div class="mb-3 rounded-md border border-line bg-subtle p-3 text-[0.875rem]" data-signed-out>
+      <p>
+        Signed out: the tokens stored in this browser were deleted. The extension can't revoke them on GitHub (that takes
+        a client secret, which an extension can't keep), so the authorization is still listed there, and the deleted
+        tokens would keep working for anyone who had a copy.
+        <a href={AUTHORIZATION_URL} target="_blank" rel="noopener">Revoke it on GitHub →</a>
+        That signs the extension out in every browser profile where you used it.
+      </p>
+      <LeftoverHistory {historyRev} {onHistoryDeleted} />
+    </div>
   {/if}
 
   {#if chooser}

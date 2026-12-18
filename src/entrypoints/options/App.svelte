@@ -2,9 +2,10 @@
   import { onMount } from 'svelte';
   import { browser } from 'wxt/browser';
   import HistorySettings from '../../components/HistorySettings.svelte';
+  import LeftoverHistory from '../../components/LeftoverHistory.svelte';
   import SignIn from '../../components/SignIn.svelte';
   import { GitHub, parseTokenExpiration } from '../../lib/api';
-  import { getPat, savePat } from '../../lib/session';
+  import { getCredential, getPat, onCredentialsChanged, savePat } from '../../lib/session';
   import { DEFAULTS, getSettings, inboxUrl, type Settings, setSettings } from '../../lib/settings';
 
   const ORIGINS = ['https://api.github.com/*', 'https://github.com/*'];
@@ -27,6 +28,17 @@
   let hasPerms = $state(true);
   /** The personal access token section is folded away unless a token is saved. */
   let patOpen = $state(false);
+  /**
+   * Bumped when one section of this page deletes the history, so the other one (the sign-out notice
+   * and the history section both say how much is stored) reads it again.
+   */
+  let historyRev = $state(0);
+  const historyChanged = () => historyRev++;
+  /**
+   * Removing the token signed out of everything: like the sign-out notice, say what history it
+   * left behind. Until a credential is back (saved here, a sign-in, or another page).
+   */
+  let tokenRemoved = $state(false);
 
   async function checkPerms() {
     hasPerms = await browser.permissions.contains({ origins: ORIGINS });
@@ -101,6 +113,7 @@
       }
       pat = token;
       tokenInput = '';
+      tokenRemoved = false;
     } else {
       // Nothing typed: never wipe the stored token, test it again. Read it fresh, since another
       // copy of this page (a tab and about:addons) may have changed it.
@@ -115,6 +128,7 @@
     pat = '';
     tokenInput = '';
     tokenStatus = { text: '' };
+    tokenRemoved = !(await getCredential());
   }
 
   let savedTimer: ReturnType<typeof setTimeout>;
@@ -136,7 +150,14 @@
     pat = await getPat();
     tokenInput = '';
     tokenStatus = { text: '' };
+    tokenRemoved = false;
   }
+
+  onMount(() =>
+    onCredentialsChanged(async () => {
+      if (tokenRemoved && (await getCredential())) tokenRemoved = false;
+    }),
+  );
 
   onMount(async () => {
     [s, pat] = await Promise.all([getSettings(), getPat()]);
@@ -159,7 +180,15 @@
     </section>
   {/if}
 
-  <SignIn {hasPerms} {checkPerms} {grant} hasPat={pat !== ''} onSignedIn={signedIn} />
+  <SignIn
+    {hasPerms}
+    {checkPerms}
+    {grant}
+    hasPat={pat !== ''}
+    onSignedIn={signedIn}
+    {historyRev}
+    onHistoryDeleted={historyChanged}
+  />
 
   <details class="mb-4 rounded-lg border border-line p-4" bind:open={patOpen} data-pat>
     <summary class="cursor-pointer text-base font-semibold">Advanced: use a personal access token instead</summary>
@@ -188,6 +217,8 @@
         <span>A token is saved: <code data-token-hint>{tokenHint}</code></span>
         <button type="button" class="btn btn-sm" onclick={removeToken}>Remove token</button>
       </p>
+    {:else if tokenRemoved}
+      <LeftoverHistory framed {historyRev} onHistoryDeleted={historyChanged} />
     {/if}
     <div class="flex flex-wrap gap-2">
       <input
@@ -221,7 +252,7 @@
     </p>
   </details>
 
-  <HistorySettings />
+  <HistorySettings {historyRev} onHistoryDeleted={historyChanged} />
 
   <section class="mb-4 space-y-2 rounded-lg border border-line p-4">
     <h2 class="mb-2 text-base font-semibold">Behaviour</h2>

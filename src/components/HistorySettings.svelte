@@ -2,7 +2,7 @@
   // The history's section of the settings page: what is stored and where, on/off, how long, how
   // much, and deleting it. Turning it off deletes everything, so with anything stored that asks
   // first, in the page (no confirm(): the page is also embedded in about:addons).
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import {
     clearHistory,
     HISTORY_CAP,
@@ -13,6 +13,14 @@
     openHistory,
   } from '../lib/history';
   import { DEFAULTS, getSettings, setSettings } from '../lib/settings';
+
+  interface Props {
+    /** Changes when another part of the page deleted the history: show the size again. */
+    historyRev?: number;
+    /** Called after this section deleted the history. */
+    onHistoryDeleted?: () => void;
+  }
+  let { historyRev = 0, onHistoryDeleted }: Props = $props();
 
   let enabled = $state(DEFAULTS.historyEnabled);
   let days = $state(DEFAULTS.historyDays);
@@ -80,7 +88,18 @@
       say(`Couldn't delete the history: ${(e as Error).message}`);
     }
     await refresh();
+    onHistoryDeleted?.();
   }
+
+  // The first read is onMount's, once the database is open. A question about deleting what is now
+  // gone goes away with it.
+  $effect(() => {
+    if (!historyRev) return;
+    untrack(async () => {
+      await refresh();
+      if (!count) confirming = null;
+    });
+  });
 
   async function saveDays(el: HTMLInputElement) {
     const v = Math.round(Number(el.value));

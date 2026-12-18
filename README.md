@@ -69,7 +69,10 @@ A replacement for `github.com/notifications` built on the GitHub API:
   is never sent anywhere. With a sign-in that login is simply the one you signed in as; with a
   pasted token, GitHub is asked once and the answer is remembered under a SHA-256 hash of the token
   (no token itself is stored there). Turn it off, change how long it is kept, or clear it in the
-  settings; turning it off deletes it.
+  settings; turning it off deletes it. Signing out (or removing a pasted token) does not delete it:
+  the settings page then says how much is still stored and offers to delete it. What is older than
+  the retention setting is removed about once a day by the background, signed in or not, with or
+  without an inbox tab open.
 - The only other requests are repository owners' avatars from `avatars.githubusercontent.com`,
   without any token. The extension pages' Content-Security-Policy lets them connect to nothing else.
   There are no servers of ours and no analytics.
@@ -124,7 +127,8 @@ used.)
   access on GitHub first (the settings page links to it), which makes every copy worthless.
 - **Sign out** deletes the tokens from this browser. The extension can't revoke them on GitHub (that
   needs a client secret), so the settings page links to the app's page under GitHub → Settings →
-  Applications, where you can revoke it (for every browser profile at once).
+  Applications, where you can revoke it (for every browser profile at once). The notification
+  history stays (see Privacy); the sign-out notice says how much there is and can delete it.
 - **Organizations** with OAuth app access restrictions must approve the app before it sees their
   private repositories; until then their notifications are most likely missing from the inbox.
   Request approval from the app's page on GitHub (linked from the settings page), or use a personal

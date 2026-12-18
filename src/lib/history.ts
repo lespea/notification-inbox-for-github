@@ -400,6 +400,27 @@ export function pruneHistory(
   }).then(() => removed.n);
 }
 
+/**
+ * Retention on its own, for the background: the inbox prunes as it records, but with no inbox open
+ * (or signed out, when the inbox fetches nothing) only this keeps "kept for N days" true. Opens the
+ * database for this alone and closes it again, so the event page holds no connection while it is
+ * suspended. With the history off it does nothing and opens nothing (turning it off deleted it all).
+ * Resolves to how many were deleted; rejects where the database can't be opened.
+ */
+export async function pruneStoredHistory(
+  settings: { historyEnabled: boolean; historyDays: unknown },
+  now: number,
+  factory?: IDBFactory,
+): Promise<number> {
+  if (!settings.historyEnabled) return 0;
+  const db = await openHistory(factory);
+  try {
+    return await pruneHistory(db, { maxAgeMs: clampDays(settings.historyDays) * DAY_MS }, now);
+  } finally {
+    db.close();
+  }
+}
+
 /** Delete everything: all accounts' threads and the remembered account. */
 export function clearHistory(db: IDBDatabase): Promise<void> {
   return transact(db, [THREADS, META], 'readwrite', (tx) => {
