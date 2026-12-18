@@ -336,14 +336,14 @@ git-ignored `fnox.toml`).
 Each release:
 
 ```sh
-just release          # or: just release minor | major | 1.2.3
-# wait for the Release workflow (it prints the gh run watch command)
+just release          # or: just release minor | major | 1.2.3 (waits for the Release workflow)
 just publish          # submit that version to AMO
 ```
 
 - `just release` runs `just ci` on a clean, up-to-date `main`, bumps `package.json` (AMO needs a
   new, higher version for every upload; it doesn't care about git tags), commits `Release vX.Y.Z`,
-  tags it and pushes both.
+  tags it, pushes both, then follows the Release workflow until it finishes (non-zero exit if it
+  fails). Ctrl-C only stops watching; `just watch-release [vX.Y.Z]` re-attaches.
 - The tag's workflow (`.github/workflows/release.yml`, no secrets) reruns all of CI on that commit
   and creates a **GitHub Release** with the extension zip, the AMO source zip, an unsigned `.xpi`
   and `SHA256SUMS`.

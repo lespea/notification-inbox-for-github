@@ -80,10 +80,17 @@ zip: lint
     scripts/check-release.sh {{ output }} ".output/notification-inbox-for-github-$(jq -r .version package.json)-sources.zip"
 
 # Cut a release from a clean, up-to-date main: run `just ci`, bump the version (patch, minor, major or
-# X.Y.Z), commit, tag vX.Y.Z and push both. The tag's workflow reruns CI and creates the GitHub Release.
-[doc('Bump version, commit, tag vX.Y.Z and push; CI then creates the GitHub Release')]
+# X.Y.Z), commit, tag vX.Y.Z and push both. The tag's workflow reruns CI and creates the GitHub Release;
+# this waits for it and fails if it does.
+[doc('Bump version, commit, tag vX.Y.Z, push, and watch CI create the GitHub Release')]
 release bump="patch":
     mise exec -- scripts/release.sh {{ bump }}
+
+# Follow a tag's release workflow until it finishes (`just release` already does this; use it to
+# re-attach after Ctrl-C or for an older tag), then show the GitHub Release.
+[doc('Watch the release workflow for a tag (default: current version)')]
+watch-release tag="":
+    mise exec -- scripts/watch-release.sh {{ tag }}
 
 # Submit the checked-out release to addons.mozilla.org as a public (listed) add-on, with the source
 # zip AMO requires. Only for a commit tagged by `just release` whose GitHub Release exists (CI

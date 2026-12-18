@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cut a release: run the CI checks locally, bump the version, commit, tag vX.Y.Z and push main and
 # the tag together. The tag triggers .github/workflows/release.yml, which reruns CI and creates the
-# GitHub Release with the zips. Publishing to AMO stays a separate, local step (`just publish`).
+# GitHub Release with the zips, and this script follows that run until it finishes. Publishing to AMO stays a separate, local step (`just publish`).
 # Usage: scripts/release.sh [patch|minor|major|X.Y.Z]
 set -euo pipefail
 
@@ -30,6 +30,5 @@ git tag -a "$tag" -m "$tag"
 git push --atomic origin main "$tag"
 
 echo
-echo "Pushed $tag. CI builds the GitHub Release; follow it with:"
-echo "  gh run watch \$(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId')"
-echo "Then publish to AMO with: just publish"
+echo "Pushed $tag. Following the release workflow (Ctrl-C is safe: re-attach with just watch-release)."
+exec scripts/watch-release.sh "$tag"
