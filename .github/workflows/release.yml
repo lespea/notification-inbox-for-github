@@ -48,4 +48,4 @@ jobs:
             --title "$GITHUB_REF_NAME" \
             --verify-tag \
             --generate-notes \
-            --notes "Install from addons.mozilla.org once this version is approved there. The .xpi here is unsigned (Firefox Developer Edition / Nightly with xpinstall.signatures.required = false). The sources zip is what AMO reviewers rebuild from; the build is reproducible."
+            --notes "Install from https://addons.mozilla.org/firefox/addon/notification-inbox-for-github/ (a new version shows up there once Mozilla has approved it). The .xpi here is unsigned: it needs Firefox Developer Edition or Nightly with xpinstall.signatures.required = false. The sources zip is what AMO reviewers rebuild from; the build is reproducible."
