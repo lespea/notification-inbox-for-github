@@ -259,10 +259,21 @@
 {/if}
 
 {#if inbox.notice}
-  <div class="mx-5 mt-3 rounded-md border border-line bg-subtle px-3.5 py-2.5">
+  <div class="mx-5 mt-3 rounded-md border border-line bg-subtle px-3.5 py-2.5" role="status" data-notice>
     {inbox.notice.text}{#if inbox.notice.settingsLink}<button type="button" class="link-btn" onclick={openSettings}
         >{inbox.notice.settingsLink}</button
       >{/if}{inbox.notice.after ?? ''}
+    {#if inbox.notice.retry}
+      <!-- The button stays put while it runs (a focused one that went away would drop the focus). -->
+      <span class="ml-1 inline-flex flex-wrap items-center gap-3">
+        <button type="button" class="btn btn-sm" onclick={() => inbox.load(true)}
+          >{inbox.loading ? 'Trying again…' : 'Try again'}</button
+        >
+        <a href="https://github.com/notifications?native=1" title="GitHub's own page (no redirect for this tab)"
+          >Open GitHub's notifications</a
+        >
+      </span>
+    {/if}
   </div>
 {/if}
 

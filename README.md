@@ -49,6 +49,11 @@ A replacement for `github.com/notifications` built on the GitHub API:
   requests: while nothing has changed GitHub answers 304, which doesn't count against the rate
   limit. An inbox tab polls too while it is visible; a hidden one waits for the badge poll to find
   something new, and refreshes when you come back to it.
+- When the list can't be loaded (offline, GitHub failing or rate limiting), a notice above it says
+  so in GitHub's or Firefox's words, with **Try again** and a link to GitHub's own page, and stays
+  until a load works. Rows already listed stay, and the notice says which refresh they are from. If
+  Firefox no longer lets the extension reach `api.github.com` (the permission was taken away in
+  `about:addons`), it says that instead and points to **Grant access** on the settings page.
 - `github.com/notifications`, the bell and `g n` all redirect to the inbox. Use
   `github.com/notifications?native=1` for GitHub's own page (stays native for that tab; `?native=0`
   undoes it).

@@ -149,6 +149,8 @@ const blocked = [];
 const apiAuth = [];
 /** Milliseconds the fake takes to answer a token refresh (a test sets it to make contexts overlap). */
 let refreshDelay = 0;
+/** Fail the inbox's list requests at the network layer, as Firefox does offline (a test sets it). */
+let failLists = false;
 /** GET /user requests (fixtures): the history asks whose a pasted token is; a sign-in never needs to. */
 let userLookups = 0;
 await send('session.subscribe', { events: ['network.beforeRequestSent'] });
@@ -168,6 +170,10 @@ const requestBody = async (id) => {
 handlers.set('network.beforeRequestSent', async ({ request, isBlocked }) => {
   if (!isBlocked) return;
   if (netFake) {
+    if (failLists && request.method === 'GET' && new URL(request.url).pathname === '/notifications') {
+      await send('network.failRequest', { request: request.request });
+      return;
+    }
     // A body-less PATCH/DELETE has no request data to collect.
     const body = request.method === 'GET' ? null : await requestBody(request.request).catch(() => null);
     if (request.method === 'GET' && request.url === 'https://api.github.com/user') userLookups++;
@@ -1103,6 +1109,35 @@ if (netFake) {
     return true;
   })()`);
   await until(`document.querySelectorAll('[data-row]').length > 0`, 5000);
+}
+
+// A refresh that gets no answer at all (what Firefox reports offline): the rows stay, the notice says
+// what failed in Firefox's own words and how old the list is, and Try again brings it back.
+if (netFake) {
+  const notice = `document.querySelector('[data-notice]')?.textContent.replace(/\\s+/g, ' ').trim() ?? ''`;
+  const rowCount = await evaluate(`document.querySelectorAll('[data-row]').length`);
+  failLists = true;
+  await key('.');
+  step(
+    "a refresh with no answer: the notice, in the browser's words, and the rows stay",
+    (await until(`(${notice}).startsWith("Couldn't refresh the list: NetworkError")`, 10_000)) &&
+      (await evaluate(
+        `(${notice}).includes("What's listed is from the last successful refresh") && document.querySelectorAll('[data-row]').length === ${rowCount}`,
+      )),
+    await evaluate(notice),
+  );
+  console.log(`  screenshot: ${await screenshot('refresh-failed')}`);
+  failLists = false;
+  await evaluate(
+    `([...document.querySelectorAll('[data-notice] button')].find((b) => b.textContent.trim() === 'Try again').click(), true)`,
+  );
+  step(
+    '...Try again with an answer: the notice is gone',
+    await until(
+      `!document.querySelector('[data-notice]') && document.querySelectorAll('[data-row]').length === ${rowCount}`,
+      10_000,
+    ),
+  );
 }
 
 // ---------------------------------------------------------------- Sign in with GitHub (fixtures)

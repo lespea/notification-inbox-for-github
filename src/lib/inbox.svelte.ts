@@ -26,7 +26,11 @@ import {
 import type { RepoGroup, SubjectInfo, Thread } from './types';
 import { latestCommentUrl, subjectHtmlUrl, subjectNumber } from './urls';
 
-export type Notice = { text: string; settingsLink?: string; after?: string };
+/**
+ * The line above the list. `retry`: the list could not be loaded, so it offers to try again and
+ * GitHub's own page meanwhile; it stays until a load works (or another account is in use).
+ */
+export type Notice = { text: string; settingsLink?: string; after?: string; retry?: boolean };
 export type Toast = { id: number; msg: string; kind: 'info' | 'error' };
 /**
  * The Done / Unsubscribe actions that can still be taken back, together: the threads they removed
@@ -61,6 +65,24 @@ const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.s
 export const ASK_ALL_DONE_OVER = 25;
 
 const byNewest = (a: Thread, b: Thread) => b.updated_at.localeCompare(a.updated_at);
+
+/** A time of day, with the date too unless it is today: how old a list that could not be refreshed is. */
+function clockTime(ms: number): string {
+  const d = new Date(ms);
+  const today = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString(
+    [],
+    today
+      ? { hour: 'numeric', minute: '2-digit' }
+      : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' },
+  );
+}
+
+/** What a failed request has to say, without the method and path an ApiError starts with. */
+function failureText(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  return (e instanceof ApiError ? msg.replace(/^[A-Z]+ \S+: /, '') : msg).replace(/\.$/, '') || 'unknown error';
+}
 
 class Inbox {
   settings = $state<Settings>({ ...DEFAULTS });
@@ -257,6 +279,9 @@ class Inbox {
         this.#enricher = this.#gh ? new Enricher(this.#gh, this.info) : null;
         this.items = {};
         this.truncated = false;
+        // A list of the previous account's is no list of this one's: until this one's first load
+        // works, a failure says the list couldn't be loaded, not that what is shown is old.
+        this.lastFetch = 0;
         this.#localRead.clear();
         // The previous account's requests still settle, but nothing they did is hidden here any more.
         this.#removing.clear();
@@ -403,17 +428,53 @@ class Inbox {
     } catch (e) {
       if (epoch !== this.#epoch) return false;
       console.error(e);
-      const err = e as { status?: number; message?: string };
-      if (err.status === 401) {
-        this.notice =
+      let notice: Notice;
+      if ((e as { status?: number }).status === 401) {
+        notice =
           this.credential?.kind === 'oauth'
             ? { text: 'Your GitHub sign-in has expired or was revoked. ', settingsLink: 'Sign in again', after: '.' }
             : { text: 'GitHub rejected the token (401). ', settingsLink: 'Check settings', after: '.' };
       } else {
-        this.toast(`Refresh failed: ${err.message}`, 'error');
+        // Not a toast: one that goes after a few seconds left a blank page behind on a first load,
+        // and came back with every poll. The notice stays until a load works, and a failure while
+        // it is up (a poll, Try again) only rewrites it, so it doesn't blink away and back.
+        notice = await this.#failureNotice(e);
+        if (epoch !== this.#epoch) return false;
       }
-      this.status = 'Error';
+      this.notice = notice;
+      this.status = this.lastFetch ? "Couldn't refresh" : "Couldn't load";
       return false;
+    }
+  }
+
+  /** The notice for a list request that failed (other than with a 401). */
+  async #failureNotice(e: unknown): Promise<Notice> {
+    const what = this.lastFetch ? "Couldn't refresh the list" : "Couldn't load your notifications";
+    // Rows that stay on screen after a failed refresh look current unless something says otherwise.
+    const since = this.lastFetch
+      ? ` What's listed is from the last successful refresh, at ${clockTime(this.lastFetch)}.`
+      : '';
+    // fetch() rejects with a bare TypeError when no answer came back at all: offline, or Firefox
+    // refused to send the request. A host permission revoked in about:addons looks exactly like
+    // being offline, and it is the one cause this page can tell apart, by asking Firefox. The page
+    // can't ask for the permission itself (that needs a click on the settings page).
+    if (e instanceof TypeError && !(await this.#apiAccess())) {
+      return {
+        text: `${what}: the extension is not allowed to access api.github.com. `,
+        settingsLink: 'Open settings',
+        after: ` to grant access.${since}`,
+        retry: true,
+      };
+    }
+    return { text: `${what}: ${failureText(e)}.${since}`, retry: true };
+  }
+
+  /** Whether Firefox lets this extension reach the API. If it can't say, assume it does. */
+  async #apiAccess(): Promise<boolean> {
+    try {
+      return await browser.permissions.contains({ origins: ['https://api.github.com/*'] });
+    } catch {
+      return true;
     }
   }
 

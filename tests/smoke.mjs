@@ -62,6 +62,8 @@ const apiAuth = [];
 let userLookups = 0;
 /** Set by a test to delay or replace API responses: async (method, url, opts) => Response | undefined. */
 let intercept = null;
+/** What browser.permissions.contains answers: whether the api.github.com permission is granted. */
+let apiPermission = true;
 globalThis.fetch = async (url, opts = {}) => {
   const method = opts.method ?? 'GET';
   if (String(url).startsWith('https://api.github.com/')) apiAuth.push(opts.headers?.Authorization ?? '');
@@ -176,6 +178,9 @@ globalThis.browser = {
     create: async (o) => {
       mutations.push(`TAB ${o.url} active=${o.active}`);
     },
+  },
+  permissions: {
+    contains: async ({ origins }) => apiPermission || !origins.includes('https://api.github.com/*'),
   },
 };
 
@@ -1002,6 +1007,176 @@ if (fake) {
   );
   await setCredentials({ token });
   step('token switched back: notifications return', await until(() => rows().length > 0));
+  intercept = null;
+}
+
+// GitHub can't be reached or answers with an error. The notice says so and stays (no toast that goes
+// after a few seconds and comes back with every poll); rows already listed stay, said to be from the
+// last refresh that worked. Try again loads in full.
+if (fake) {
+  const notice = () => $('[data-notice]')?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+  const tryAgain = () => $$('[data-notice] button').find((b) => /^Try(ing)? again/.test(b.textContent.trim()));
+  const githubLink = () => $('[data-notice] a[href="https://github.com/notifications?native=1"]');
+  /** Every error toast raised from here on. */
+  const raised = [];
+  const watcher = new MutationObserver((changes) => {
+    for (const c of changes)
+      for (const n of c.addedNodes) if (n.matches?.('.bg-danger-bg')) raised.push(n.textContent.trim());
+  });
+  watcher.observe($('[aria-live]'), { childList: true });
+  const status = () => $('header .text-xs')?.textContent.trim();
+  const idle = async () => {
+    await until(() => !$('.animate-spin'));
+    await wait(50);
+  };
+  /** Set: how the list request is answered instead (may throw, as fetch does when nothing came back). */
+  let fail = null;
+  let failures = 0;
+  intercept = async (method, url) => {
+    if (fail && method === 'GET' && new URL(url).pathname === '/notifications') {
+      failures++;
+      return fail();
+    }
+  };
+  const http500 = () => new Response('{"message":"Server Error"}', { status: 500 });
+  const offline = () => {
+    throw new TypeError('NetworkError when attempting to fetch resource.');
+  };
+  const { error } = console; // the inbox logs each failed load; expected here
+  console.error = () => {};
+
+  fake.api.pollInterval = 0; // so the poll timer below asks every time it fires
+  await refresh();
+  await idle();
+  const before = rows().length;
+  fail = http500;
+  await refresh();
+  await idle();
+  step(
+    'a refresh fails (500): the rows stay, and the notice says so and how old they are',
+    rows().length === before &&
+      notice().startsWith(
+        "Couldn't refresh the list: 500 Server Error. What's listed is from the last successful refresh, at",
+      ),
+    notice(),
+  );
+  step("...with Try again and a link to GitHub's own page", !!tryAgain() && !!githubLink());
+  step(
+    '...no error toast, and the header says the same',
+    raised.length === 0 && status() === "Couldn't refresh",
+    status(),
+  );
+
+  // Polls that fail too: no toast each time, and the notice stays the same element throughout.
+  const box = $('[data-notice]');
+  const timer = [...intervals.values()].find((t) => t.ms === 2 * 60_000);
+  const sent = failures;
+  for (let i = 0; i < 3; i++) {
+    timer.fn();
+    await wait(50);
+    await idle();
+  }
+  step(
+    'failing polls raise no toasts, and the notice stays put',
+    failures === sent + 3 && raised.length === 0 && $('[data-notice]') === box,
+    `${failures - sent} polls`,
+  );
+
+  // Try again that fails again: says it is trying, and the notice doesn't go away meanwhile.
+  const gate = Promise.withResolvers();
+  fail = async () => {
+    await gate.promise;
+    return http500();
+  };
+  await click(tryAgain());
+  const trying = tryAgain()?.textContent.trim() === 'Trying again…' && !!$('.animate-spin');
+  const stayed = $('[data-notice]') === box && notice().startsWith("Couldn't refresh");
+  gate.resolve();
+  await idle();
+  step(
+    'Try again failing again: "Trying again…" while it runs, the notice never goes',
+    trying && stayed && $('[data-notice]') === box && tryAgain()?.textContent.trim() === 'Try again',
+  );
+
+  // Nothing came back at all: offline, or the host permission for api.github.com was revoked.
+  fail = offline;
+  await refresh();
+  await idle();
+  step(
+    "no answer at all: the browser's message",
+    notice().startsWith(
+      "Couldn't refresh the list: NetworkError when attempting to fetch resource. What's listed is from",
+    ),
+    notice(),
+  );
+  apiPermission = false;
+  await refresh();
+  await idle();
+  step(
+    '...and without the api.github.com permission: that, with the way to the settings to grant it',
+    notice().startsWith(
+      "Couldn't refresh the list: the extension is not allowed to access api.github.com. Open settings to grant access. What's listed is from",
+    ) &&
+      !!$$('[data-notice] button').find((b) => b.textContent.trim() === 'Open settings') &&
+      !!tryAgain() &&
+      rows().length === before,
+    notice(),
+  );
+  apiPermission = true;
+
+  // A pasted token GitHub rejects: the 401 notice, as before (no Try again: the token is the problem).
+  fail = () => new Response('{"message":"Bad credentials"}', { status: 401 });
+  await refresh();
+  await idle();
+  step(
+    'a token GitHub rejects (401): the "check settings" notice',
+    notice() === 'GitHub rejected the token (401). Check settings.' && !tryAgain() && rows().length === before,
+    notice(),
+  );
+
+  fail = null;
+  await refresh();
+  await idle();
+  step(
+    'GitHub answers again: the notice is gone, and the header says when the list is from',
+    !$('[data-notice]') && rows().length === before && status().startsWith('Updated'),
+    notice() || status(),
+  );
+
+  // The first load fails: no list to fall back on, and nothing but the notice to say what happened.
+  // (Signing out and back in makes the next load a first one: the list belongs to the account.)
+  fail = http500;
+  await setCredentials({ token: '' });
+  await until(() => notice().startsWith('Not connected'));
+  await setCredentials({ token });
+  step(
+    'the first load fails: the notice says the notifications could not be loaded',
+    (await until(() => notice().startsWith("Couldn't load your notifications: 500 Server Error."))) &&
+      !notice().includes("What's listed") &&
+      rows().length === 0 &&
+      !!tryAgain() &&
+      !!githubLink(),
+    notice(),
+  );
+  await idle();
+  step(
+    '...and nothing claims the inbox is empty; the header agrees',
+    !$('main').textContent.includes('All caught up') && status() === "Couldn't load",
+    status(),
+  );
+  await wait(1000);
+  step('...the notice stays, and no error toast came instead', !!tryAgain() && raised.length === 0);
+  fail = null;
+  await click(tryAgain());
+  step(
+    'Try again with GitHub answering: the list loads, the notice is gone, the top row focused',
+    (await until(() => rows().length === before)) && !$('[data-notice]') && rows()[0].hasAttribute('data-focused'),
+    `${rows().length}/${before} rows`,
+  );
+  await idle();
+  watcher.disconnect();
+  console.error = error;
+  fake.api.pollInterval = 60;
   intercept = null;
 }
 
