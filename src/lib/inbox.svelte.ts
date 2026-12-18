@@ -53,6 +53,13 @@ const UNDO_MS = 10_000;
 type Removal = { at: number | null; withdrawn: boolean };
 const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 410);
 
+/**
+ * Done for everything listed (A) asks first above this many threads. It is the one shortcut that
+ * can clear hundreds of threads in one keypress, and GitHub can't take a Done back: Undo only puts
+ * them back in this inbox. Below it, asking would only get in the way of clearing a short list.
+ */
+export const ASK_ALL_DONE_OVER = 25;
+
 const byNewest = (a: Thread, b: Thread) => b.updated_at.localeCompare(a.updated_at);
 
 class Inbox {
@@ -131,6 +138,13 @@ class Inbox {
   nav = $derived(this.groups.flatMap((g) => this.shown(g).map((n) => n.id)));
   /** Every id matching the filters, including collapsed / beyond-cap rows. */
   visibleIds = $derived(this.groups.flatMap((g) => g.items.map((n) => n.id)));
+  /**
+   * The selection that counts: selected threads that match the filters, collapsed and beyond-cap
+   * rows included (select-all selects those on purpose). Threads selected earlier that the filters
+   * now hide stay in `selected`, but are neither counted nor acted on until the filters show them
+   * again: an action on "the selection" must not reach rows you can't see.
+   */
+  selection = $derived(this.visibleIds.filter((id) => this.selected.has(id)));
   /** There is a credential: a sign-in (even one that has to be renewed by signing in again) or a pasted token. */
   hasToken = $derived(this.credential !== null);
 
@@ -559,10 +573,13 @@ class Inbox {
 
   // ------------------------------------------------------------ actions
 
-  /** Selected ids, or the focused one. */
+  /**
+   * The selection (as far as the filters show it), or else the focused row. The focus stays put
+   * when a filter hides its row, so a hidden focused row is no target either.
+   */
   targets(): string[] {
-    if (this.selected.size) return [...this.selected];
-    return this.focusId ? [this.focusId] : [];
+    if (this.selection.length) return [...this.selection];
+    return this.focusId && this.visibleIds.includes(this.focusId) ? [this.focusId] : [];
   }
 
   #threads(ids: string[]): Thread[] {
@@ -628,6 +645,16 @@ class Inbox {
       (xs) => this.#send(xs, (n) => gh.markRead(n.id)),
       "Couldn't mark {n} notification(s) read",
     );
+  }
+
+  /**
+   * Mark the selection read, then deselect what was marked. Selected rows the filters hide were
+   * not marked, so they stay selected.
+   */
+  async markSelectionRead() {
+    const ids = [...this.selection];
+    await this.markRead(ids);
+    for (const id of ids) this.selected.delete(id);
   }
 
   /**
@@ -732,10 +759,10 @@ class Inbox {
   /**
    * Done for everything listed: every thread that matches the filters, including collapsed repos
    * and rows behind "show more". Only what this page has loaded; whatever GitHub has got since the
-   * last refresh is left alone.
+   * last refresh is left alone. `ids`: those listed when it was asked for, if that was a while ago.
    */
-  markAllDone() {
-    return this.markDone(this.visibleIds);
+  markAllDone(ids = this.visibleIds) {
+    return this.markDone(ids);
   }
 
   markGroupDone(repo: string) {
@@ -966,11 +993,14 @@ class Inbox {
     }
   }
 
+  /** Select everything the filters show, or deselect it; selected rows they hide stay as they are. */
   selectAllToggle() {
     const ids = this.visibleIds;
-    const all = ids.length > 0 && ids.every((id) => this.selected.has(id));
-    this.selected.clear();
-    if (!all) for (const id of ids) this.selected.add(id);
+    const all = ids.length > 0 && this.selection.length === ids.length;
+    for (const id of ids) {
+      if (all) this.selected.delete(id);
+      else this.selected.add(id);
+    }
   }
 
   toggleCollapse(repo: string) {

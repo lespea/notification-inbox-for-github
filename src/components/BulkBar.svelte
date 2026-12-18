@@ -4,14 +4,10 @@
   import Read from '~icons/octicon/read-16';
   import { inbox } from '../lib/inbox.svelte';
 
-  const nSel = $derived(inbox.selected.size);
-  const allSel = $derived(nSel > 0 && inbox.visibleIds.every((id) => inbox.selected.has(id)));
+  // Only what the filters show counts (see inbox.selection).
+  const nSel = $derived(inbox.selection.length);
+  const allSel = $derived(nSel > 0 && nSel === inbox.visibleIds.length);
   const unreadVisible = $derived(inbox.visibleIds.filter((id) => inbox.items[id]?.unread).length);
-
-  async function readSelected() {
-    await inbox.markRead([...inbox.selected]);
-    inbox.selected.clear();
-  }
 </script>
 
 {#if inbox.all.length}
@@ -30,12 +26,12 @@
     </label>
     {#if nSel}
       {#if !inbox.doneMode}
-        <button type="button" class="btn" onclick={readSelected}><Read class="size-4" /><span class="max-md:hidden">Mark read</span></button>
+        <button type="button" class="btn" onclick={() => inbox.markSelectionRead()}><Read class="size-4" /><span class="max-md:hidden">Mark read</span></button>
       {/if}
-      <button type="button" class="btn" onclick={() => inbox.markDone([...inbox.selected])}>
+      <button type="button" class="btn" onclick={() => inbox.markDone([...inbox.selection])}>
         <Check class="size-4" /><span class="max-md:hidden">Done</span>
       </button>
-      <button type="button" class="btn" onclick={() => inbox.unsubscribe([...inbox.selected])}>
+      <button type="button" class="btn" onclick={() => inbox.unsubscribe([...inbox.selection])}>
         <BellSlash class="size-4" /><span class="max-md:hidden">Unsubscribe</span>
       </button>
       <button type="button" class="btn btn-ghost" onclick={() => inbox.selected.clear()}>Clear selection</button>

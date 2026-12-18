@@ -6,11 +6,12 @@
   import X from '~icons/octicon/x-12';
   import BulkBar from '../../components/BulkBar.svelte';
   import Chips from '../../components/Chips.svelte';
+  import ConfirmDialog from '../../components/ConfirmDialog.svelte';
   import HelpDialog from '../../components/HelpDialog.svelte';
   import HistoryView from '../../components/HistoryView.svelte';
   import RepoGroup from '../../components/RepoGroup.svelte';
   import { historyView } from '../../lib/history-view.svelte';
-  import { inbox } from '../../lib/inbox.svelte';
+  import { ASK_ALL_DONE_OVER, inbox } from '../../lib/inbox.svelte';
   import { getCredential, onCredentialsChanged } from '../../lib/session';
   import {
     getSettings,
@@ -22,6 +23,7 @@
   } from '../../lib/settings';
 
   let help: HelpDialog;
+  let confirmDialog: ConfirmDialog;
   let filterEl: HTMLInputElement | undefined = $state();
   let historyEl: HistoryView | undefined = $state();
   /** The History view instead of the inbox (never while the history is turned off). */
@@ -42,6 +44,22 @@
     if (g) fn(g.repo);
   };
 
+  async function allDone() {
+    // The threads counted in the question are the ones marked, whatever a refresh meanwhile lists.
+    const ids = [...inbox.visibleIds];
+    if (ids.length > ASK_ALL_DONE_OVER) {
+      const ok = await confirmDialog.ask(
+        inbox.filtersActive
+          ? `Mark all ${ids.length} notifications that match the filters done?`
+          : `Mark all ${ids.length} notifications done?`,
+        "GitHub can't undo this. Undo (u) brings them back in this inbox only.",
+        `Mark ${ids.length} done`,
+      );
+      if (!ok) return;
+    }
+    return inbox.markAllDone(ids);
+  }
+
   const KEYS: Record<string, () => unknown> = {
     j: () => inbox.moveFocus(1),
     k: () => inbox.moveFocus(-1),
@@ -55,8 +73,8 @@
     '*': () => inbox.selectAllToggle(),
     r: () => {
       if (inbox.doneMode) return;
-      if (inbox.selected.size) {
-        inbox.markRead(inbox.targets()).then(() => inbox.selected.clear());
+      if (inbox.selection.length) {
+        inbox.markSelectionRead();
       } else {
         inbox.markRead(inbox.targets());
         inbox.moveFocus(1);
@@ -65,7 +83,7 @@
     R: focusedGroup((r) => !inbox.doneMode && inbox.markGroupRead(r)),
     e: () => inbox.markDone(inbox.targets()),
     E: focusedGroup((r) => inbox.markGroupDone(r)),
-    A: () => inbox.markAllDone(),
+    A: allDone,
     m: () => inbox.unsubscribe(inbox.targets()),
     u: () => inbox.undo(),
     p: () => inbox.togglePeek(),
@@ -100,16 +118,27 @@
     h: toggleHistory,
   };
 
+  /**
+   * The key a shortcut is looked up by. For a letter, Shift decides the case and Caps Lock doesn't:
+   * with Caps Lock on, the e key reports "E" without Shift, which would turn Done for one row into
+   * Done for the whole repo, and a key that means nothing (a) into Done for everything. Other keys
+   * as they come, since what Shift makes of them depends on the keyboard layout.
+   */
+  function shortcutKey(e: KeyboardEvent): string {
+    if (!/^[a-z]$/i.test(e.key)) return e.key;
+    return e.shiftKey ? e.key.toUpperCase() : e.key.toLowerCase();
+  }
+
   function onKeydown(e: KeyboardEvent) {
     const t = e.target;
     if (t instanceof HTMLElement && t.matches('input[type=search], input[type=text], textarea')) {
       if (e.key === 'Escape' || e.key === 'Enter') t.blur();
       return;
     }
-    if (e.ctrlKey || e.metaKey || e.altKey || help.isOpen()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || help.isOpen() || confirmDialog.isOpen()) return;
     // Enter on a focused link or button activates that control, as it does everywhere else.
     if (e.key === 'Enter' && t instanceof Element && t.closest('a, button')) return;
-    const fn = (showingHistory ? HISTORY_KEYS : KEYS)[e.key];
+    const fn = (showingHistory ? HISTORY_KEYS : KEYS)[shortcutKey(e)];
     if (fn) {
       e.preventDefault();
       fn();
@@ -280,3 +309,4 @@
 </div>
 
 <HelpDialog bind:this={help} />
+<ConfirmDialog bind:this={confirmDialog} />

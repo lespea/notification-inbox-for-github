@@ -191,8 +191,12 @@ const until = async (fn, ms = 20_000) => {
 };
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const press = async (key) => {
-  document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+/**
+ * A capital letter comes with Shift, as from a keyboard. Caps Lock is a capital without it:
+ * press('E', { shiftKey: false }); with Shift too, the lower-case letter: press('e', { shiftKey: true }).
+ */
+const press = async (key, { shiftKey = /^[A-Z]$/.test(key) } = {}) => {
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }));
   await wait(20);
 };
 const click = async (el) => {
@@ -1172,7 +1176,9 @@ if (fake) {
       toastTexts().join(' | '),
     );
   }
+  // At or below the threshold (this inbox lists far fewer than 25 here), A asks nothing.
   await press('A');
+  step('A with few threads listed does not ask first', !$('dialog[data-confirm][open]'));
   const markedDone = () => mutations.slice(from).filter((m) => /^DELETE \/notifications\/threads\/\d+$/.test(m)).length;
   step(
     'A marks everything listed done',
@@ -1339,6 +1345,175 @@ if (fake) {
   await refresh();
   step('...and still listed, and remembered, once the Done is answered', !!row(f) && `restored:${f}` in store);
   intercept = null;
+}
+
+// The selection and Caps Lock, on 30 threads of its own: enough for A to ask before marking done.
+if (fake) {
+  await until(() => !$('.animate-spin'));
+  await dismissUndo();
+  await press('Escape');
+  const template = fake.threads.find((t) => t.subject.type === 'Issue');
+  const bulk = Array.from({ length: 30 }, (_, i) => {
+    const id = String(9101 + i);
+    const t = {
+      ...structuredClone(template),
+      id,
+      unread: true,
+      done: false,
+      updated_at: new Date(Date.now() + 1000 + i).toISOString(),
+      last_read_at: null,
+      url: `https://api.github.com/notifications/threads/${id}`,
+      subscription_url: `https://api.github.com/notifications/threads/${id}/subscription`,
+    };
+    t.subject.title = `Bulk ${i < 10 ? 'kiwi' : 'plum'} ${i}`;
+    fake.threads.push(t);
+    return id;
+  });
+  const isBulk = new Set(bulk);
+  const row = (id) => $(`[data-row="${id}"]`);
+  await refresh();
+  step('(30 threads of its own listed)', !!row(bulk[29]));
+  const focused = () => $('[data-focused]')?.dataset.row;
+  const sent = (re) => mutations.filter((m) => re.test(m));
+  const deletes = () => sent(/^DELETE \/notifications\/threads\/\d+$/);
+  const toTop = async () => {
+    for (let i = rows().length; i > 0; i--) await press('k');
+  };
+  const setFilter = async (value) => {
+    const input = $('input[type=search]');
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(50);
+  };
+  const bulkLabel = () =>
+    $$('label')
+      .find((l) => /selected|Select all/.test(l.textContent))
+      ?.textContent.trim();
+
+  // A selection the filters hide: not counted, not acted on, and selected again once they're cleared.
+  await toTop();
+  const [s1, s2] = [focused(), rows()[1].dataset.row];
+  await press('x');
+  await press('j');
+  await press('x');
+  step(
+    '(two rows selected)',
+    isBulk.has(s1) && isBulk.has(s2) && $$('[data-selected]').length === 2 && bulkLabel() === '2 selected',
+    bulkLabel(),
+  );
+  await setFilter('kiwi'); // the ten oldest: not the two newest, which are selected
+  step(
+    'selected rows the filter hides are not counted',
+    !row(s1) && rows().length > 0 && !$('[data-selected]') && bulkLabel() === 'Select all',
+    bulkLabel(),
+  );
+  const before = deletes().length;
+  await press('e');
+  step('...e with the focused row hidden too does nothing', deletes().length === before && !$('[data-focused]'));
+  await press('j'); // onto the first row the filter shows
+  const shownId = focused();
+  await press('e');
+  step(
+    '...e acts on the focused row instead, not on them',
+    deletes().length === before + 1 && deletes().at(-1).endsWith(`/${shownId}`) && !row(shownId),
+    deletes().slice(before).join(' | '),
+  );
+  if (workflow === 'read') {
+    const readId = focused();
+    const patches = sent(/^PATCH /).length;
+    await press('r');
+    step(
+      '...so does r',
+      sent(/^PATCH /).length === patches + 1 && sent(/^PATCH /).at(-1) === `PATCH /notifications/threads/${readId}`,
+    );
+  }
+  await press('*');
+  step('select-all selects what the filter shows', bulkLabel() === '9 selected', bulkLabel());
+  await press('*');
+  await setFilter('');
+  step(
+    'clearing the filter: the hidden ones are selected again, and only they',
+    $$('[data-selected]')
+      .map((r) => r.dataset.row)
+      .sort()
+      .join() === [s1, s2].sort().join() && bulkLabel() === '2 selected',
+    bulkLabel(),
+  );
+  await setFilter('kiwi');
+  await press('Escape');
+  await setFilter('');
+  step('Esc clears the hidden selection too', !$('[data-selected]') && bulkLabel() === 'Select all');
+
+  // Caps Lock: a capital without Shift is the lower-case shortcut.
+  await toTop();
+  const top = focused();
+  const n = rows().length;
+  const from = deletes().length;
+  await press('E', { shiftKey: false });
+  step(
+    'Caps Lock + e marks the focused row done, not the whole repo',
+    deletes().length === from + 1 && deletes().at(-1).endsWith(`/${top}`) && rows().length === n - 1,
+    deletes().slice(from).join(' | '),
+  );
+  const next = rows()[1].dataset.row;
+  await press('J', { shiftKey: false });
+  step('Caps Lock + j moves to the next row', focused() === next);
+  const repoOf = (id) => row(id)?.closest('section').dataset.repo;
+  const repo = repoOf(focused());
+  await press('j', { shiftKey: true }); // Caps Lock + Shift + j
+  step('Caps Lock + Shift + j moves to the next repo', !!focused() && repoOf(focused()) !== repo);
+  await toTop();
+  await press('A', { shiftKey: false });
+  await wait(50);
+  step(
+    'Caps Lock + a does nothing',
+    deletes().length === from + 1 && rows().length === n - 1 && !$('dialog[data-confirm][open]'),
+  );
+
+  // Above the threshold, Shift+A asks first, in the page.
+  const dialog = () => $('dialog[data-confirm][open]');
+  const okBtn = () => $('dialog[data-confirm] [data-confirm-ok]');
+  const asked = () => dialog()?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+  await press('A');
+  const count = Number(/Mark all (\d+) notifications done\?/.exec(asked())?.[1]);
+  step(
+    'Shift+A with more than 25 listed asks first, with the number; the confirm button has the focus',
+    count > 25 && count >= rows().length && document.activeElement === okBtn(),
+    asked(),
+  );
+  await press('e');
+  await press('Escape');
+  step('...while it is open, other shortcuts do nothing', deletes().length === from + 1 && !!dialog());
+  await click($$('dialog[data-confirm] button').find((b) => b.textContent.trim() === 'Cancel'));
+  step('...Cancel: nothing marked done', !dialog() && deletes().length === from + 1 && rows().length === n - 1);
+  await press('A');
+  dialog().close(); // what Esc does (happy-dom has no Esc for dialogs; the Firefox test presses it)
+  await wait(50);
+  step('...Esc: nothing marked done', !dialog() && deletes().length === from + 1 && rows().length === n - 1);
+  await setFilter('Bulk');
+  await press('A');
+  const left = bulk.filter((id) => !fake.threads.find((t) => t.id === id).done);
+  step(
+    'with filters, it says so',
+    asked().startsWith(`Mark all ${left.length} notifications that match the filters done?`),
+    asked(),
+  );
+  await click(okBtn());
+  step(
+    '...confirmed: every one of them marked done, and nothing else',
+    (await until(() => deletes().length === from + 1 + left.length)) &&
+      deletes()
+        .slice(from + 1)
+        .every((m) => isBulk.has(m.split('/').at(-1))) &&
+      rows().length === 0,
+    `${deletes().length - from - 1}/${left.length}`,
+  );
+  step(
+    '...with the Undo toast as before',
+    (await until(() => hasToast(/^Marked \d+ notification\(s\) done/))) && $$('[data-undo]').length === 1,
+    toastTexts().join(' | '),
+  );
+  await setFilter('');
 }
 
 console.log('\nintercepted (not sent):');

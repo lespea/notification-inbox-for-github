@@ -40,8 +40,11 @@ A replacement for `github.com/notifications` built on the GitHub API:
   middle-click opens it in the background.
 - Filter chips (reason, type) and a text filter (title, repo, `#123`).
 - Keyboard: `j/k`, `J/K` (repo), `Enter`/`o` (open / background), `p` (peek), `x`, `*`, `r`, `R`,
-  `e`, `E`, `A` (done for everything listed), `m`, `u` (undo), `h` (history), `z`/`Z`, `/`, `.`,
-  `?`.
+  `e`, `E`, `A` (done for everything listed; asks first above 25 threads), `m`, `u` (undo), `h`
+  (history), `z`/`Z`, `/`, `.`, `?`. Capitals are Shift + the letter; Caps Lock changes nothing.
+- A selection counts only what the filters show: selected rows a filter hides are neither counted
+  nor acted on (`e`, `m`, `r` act on the focused row if no selected row is shown), and are selected
+  again when the filter is cleared.
 - Toolbar badge with the unread count, polled every 2 min (configurable). Polls are conditional
   requests: while nothing has changed GitHub answers 304, which doesn't count against the rate
   limit. An inbox tab polls too while it is visible; a hidden one waits for the badge poll to find

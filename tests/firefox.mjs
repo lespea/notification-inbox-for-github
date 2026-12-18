@@ -230,18 +230,22 @@ const until = async (expr, ms = 30_000) => {
   return false;
 };
 const NAMED_KEYS = { Escape: '', Enter: '', Backspace: '\uE003' }; // WebDriver key codes
+const SHIFT = '\uE008';
+/** A capital letter is typed with Shift held, as on a keyboard: the inbox reads a letter's case from Shift. */
 const key = async (name) => {
   const value = NAMED_KEYS[name] ?? name;
+  const press = [
+    { type: 'keyDown', value },
+    { type: 'keyUp', value },
+  ];
+  const shift = /^[A-Z]$/.test(name);
   await send('input.performActions', {
     context: ctx,
     actions: [
       {
         type: 'key',
         id: 'kbd',
-        actions: [
-          { type: 'keyDown', value },
-          { type: 'keyUp', value },
-        ],
+        actions: shift ? [{ type: 'keyDown', value: SHIFT }, ...press, { type: 'keyUp', value: SHIFT }] : press,
       },
     ],
   });
@@ -1035,6 +1039,70 @@ if (fixtures) {
   await until(`!document.querySelector('.animate-spin')`, 10_000);
   await wait(500);
   step('history off: nothing is recorded', (await historyRecords()).length === 0);
+}
+
+// Done for everything listed asks first above 25 threads, in a real <dialog>: Esc cancels, and
+// Enter confirms (the confirm button has the focus). On 30 threads of its own, filtered to them.
+if (netFake) {
+  await evaluate(mutationGuard); // a new page since
+  const template = netFake.threads.find((t) => t.subject.type === 'Issue');
+  const bulk = Array.from({ length: 30 }, (_, i) => {
+    const id = String(9201 + i);
+    const t = {
+      ...structuredClone(template),
+      id,
+      unread: true,
+      done: false,
+      updated_at: new Date(fakeNow + 1000 + i).toISOString(),
+      last_read_at: null,
+      url: `https://api.github.com/notifications/threads/${id}`,
+      subscription_url: `https://api.github.com/notifications/threads/${id}/subscription`,
+    };
+    t.subject.title = `Bulkdone ${i}`;
+    netFake.threads.push(t);
+    return id;
+  });
+  await key('.');
+  step(
+    '(30 threads of its own listed)',
+    await until(
+      `!!document.querySelector('[data-row="${bulk[29]}"]') && !document.querySelector('.animate-spin')`,
+      10_000,
+    ),
+  );
+  await key('/');
+  await typeKeys('bulkdone');
+  await evaluate(`(document.activeElement.blur(), true)`);
+  const deletes = `window.__mutations.filter((m) => /^DELETE \\/notifications\\/threads\\/\\d+$/.test(m)).length`;
+  const sentBefore = await evaluate(deletes);
+  const open = `!!document.querySelector('dialog[data-confirm][open]')`;
+  await key('A');
+  step(
+    'Shift+A above 25 asks first; the confirm button has the focus',
+    (await until(open, 3000)) &&
+      (await evaluate(
+        `document.activeElement?.matches('[data-confirm-ok]') && document.querySelector('dialog[data-confirm]').textContent.includes('Mark all 30 notifications that match the filters done?')`,
+      )),
+  );
+  console.log(`  screenshot: ${await screenshot('confirm-all-done')}`);
+  await key('Escape');
+  await wait(300);
+  step('...Esc cancels: nothing marked done', !(await evaluate(open)) && (await evaluate(deletes)) === sentBefore);
+  await key('A');
+  await until(open, 3000);
+  await key('Enter');
+  step(
+    '...Enter confirms: all 30 marked done',
+    (await until(`${deletes} === ${sentBefore + 30} && !document.querySelector('[data-row]')`, 10_000)) &&
+      !(await evaluate(open)),
+  );
+  await evaluate(`(() => {
+    const input = document.querySelector('input[type=search]');
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  await until(`document.querySelectorAll('[data-row]').length > 0`, 5000);
 }
 
 // ---------------------------------------------------------------- Sign in with GitHub (fixtures)

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { inbox } from '../lib/inbox.svelte';
+  import { ASK_ALL_DONE_OVER, inbox } from '../lib/inbox.svelte';
 
   let dialog: HTMLDialogElement;
 
@@ -34,7 +34,7 @@
     [['R'], 'Mark whole repo read'],
     [['e'], 'Done (selection or focused)'],
     [['E'], 'Done for whole repo'],
-    [['A'], 'Done for everything listed (all that matches the filters)'],
+    [['A'], `Done for everything listed (all that matches the filters; asks first above ${ASK_ALL_DONE_OVER})`],
     [['m'], 'Unsubscribe + done'],
     [['u'], 'Undo the Done / Unsubscribe actions its toast lists'],
     [['z', 'Z'], 'Collapse repo / expand all'],
@@ -65,5 +65,6 @@
       {/each}
     </tbody>
   </table>
+  <p class="mt-2 text-xs text-muted">Capital letters mean Shift: Caps Lock doesn't change what a key does.</p>
   <form method="dialog" class="mt-4"><button type="submit" class="btn">Close</button></form>
 </dialog>
