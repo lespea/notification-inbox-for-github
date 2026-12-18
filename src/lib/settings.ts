@@ -1,4 +1,5 @@
 import { browser } from 'wxt/browser';
+import { isThreadId } from './api';
 
 /**
  * done: GitHub's archive flow. No "mark read" anywhere; the inbox is unread threads plus ones you
@@ -79,6 +80,10 @@ export const OPENED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const openedKey = (id: string) => OPENED_PREFIX + id;
 const isFresh = (at: unknown): at is number => typeof at === 'number' && at > Date.now() - OPENED_TTL_MS;
 
+// storage.local is open to the script the extension runs in github.com pages, and the ids in these
+// keys end up in API paths. So a key is only taken for a thread if its id looks like one
+// (isThreadId): anything else is deleted when the keys are loaded, and ignored when it changes.
+
 /**
  * The opened threads. Also tidies storage: expired entries are deleted, and a legacy map is split
  * into per-thread keys (never replacing a newer per-thread entry) and then removed.
@@ -89,14 +94,15 @@ export async function loadOpened(): Promise<OpenedMap> {
   const remove = new Set<string>();
   for (const [key, at] of Object.entries(all)) {
     if (!key.startsWith(OPENED_PREFIX)) continue;
-    if (isFresh(at)) map[key.slice(OPENED_PREFIX.length)] = at;
+    const id = key.slice(OPENED_PREFIX.length);
+    if (isThreadId(id) && isFresh(at)) map[id] = at;
     else remove.add(key);
   }
   if (LEGACY_OPENED_KEY in all) {
     const legacy: unknown = all[LEGACY_OPENED_KEY];
     const migrated: Record<string, number> = {};
     for (const [id, at] of Object.entries(legacy && typeof legacy === 'object' ? legacy : {})) {
-      if (!isFresh(at) || at <= (map[id] ?? 0)) continue;
+      if (!isThreadId(id) || !isFresh(at) || at <= (map[id] ?? 0)) continue;
       map[id] = at;
       migrated[openedKey(id)] = at;
       remove.delete(openedKey(id));
@@ -126,12 +132,17 @@ export interface OpenedChange {
 
 /** The opened-thread changes in a storage.onChanged event (empty if it has none). */
 export function openedChanges(changes: Record<string, { newValue?: unknown }>): OpenedChange[] {
+  return threadChanges(changes, OPENED_PREFIX);
+}
+
+function threadChanges(changes: Record<string, { newValue?: unknown }>, prefix: string): OpenedChange[] {
   return Object.entries(changes)
-    .filter(([key]) => key.startsWith(OPENED_PREFIX))
+    .filter(([key]) => key.startsWith(prefix))
     .map(([key, { newValue }]) => ({
-      id: key.slice(OPENED_PREFIX.length),
+      id: key.slice(prefix.length),
       at: typeof newValue === 'number' ? newValue : undefined,
-    }));
+    }))
+    .filter(({ id }) => isThreadId(id));
 }
 
 // ---------------------------------------------------------------- restored (both workflows)
@@ -151,7 +162,8 @@ export async function loadRestored(): Promise<OpenedMap> {
   const expired: string[] = [];
   for (const [key, at] of Object.entries(all)) {
     if (!key.startsWith(RESTORED_PREFIX)) continue;
-    if (isFresh(at)) map[key.slice(RESTORED_PREFIX.length)] = at;
+    const id = key.slice(RESTORED_PREFIX.length);
+    if (isThreadId(id) && isFresh(at)) map[id] = at;
     else expired.push(key);
   }
   if (expired.length) await browser.storage.local.remove(expired);
@@ -168,10 +180,5 @@ export function removeRestored(ids: string[]): Promise<void> {
 
 /** The restored-thread changes in a storage.onChanged event, like openedChanges(). */
 export function restoredChanges(changes: Record<string, { newValue?: unknown }>): OpenedChange[] {
-  return Object.entries(changes)
-    .filter(([key]) => key.startsWith(RESTORED_PREFIX))
-    .map(([key, { newValue }]) => ({
-      id: key.slice(RESTORED_PREFIX.length),
-      at: typeof newValue === 'number' ? newValue : undefined,
-    }));
+  return threadChanges(changes, RESTORED_PREFIX);
 }

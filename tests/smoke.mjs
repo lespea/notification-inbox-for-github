@@ -40,6 +40,10 @@ if (seed) {
   store[`opened:${seed.both.id}`] = t0 - DAY;
   store['opened:434343'] = t0 - 31 * DAY; // expired
   store['opened:444444'] = t0 - DAY; // GitHub no longer has this thread (404)
+  // Not thread ids: storage.local is writable from github.com pages (the content script), and an
+  // id becomes part of an API path. These would otherwise be GET /user.
+  store['opened:../../user'] = t0 - DAY;
+  store['restored:../../user'] = t0 - DAY;
 }
 
 const realFetch = globalThis.fetch;
@@ -278,6 +282,11 @@ if (seed) {
   step('migration keeps a newer per-thread entry', store[`opened:${both.id}`] === t0 - DAY);
   step('expired opened entry deleted from storage', !('opened:434343' in store));
   step('opened thread GitHub no longer has is forgotten', !('opened:444444' in store));
+  step(
+    'stored keys whose id is not a thread id are deleted, and nothing was asked for them',
+    !('opened:../../user' in store) && !('restored:../../user' in store) && userLookups <= 1,
+    `${userLookups} GET /user`,
+  );
   const row = $(`[data-row="${legacyRead.id}"]`);
   step('thread from the legacy map is listed, as read', !!row && !row.hasAttribute('data-unread'));
 }

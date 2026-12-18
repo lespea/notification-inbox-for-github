@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { activityText, lastItem, newSince, TIMELINE_VARS, toActivity } from '../src/lib/activity.ts';
-import { ApiError, GitHub, parseTokenExpiration, pollDue, pollUnread } from '../src/lib/api.ts';
+import { ApiError, GitHub, isThreadId, parseTokenExpiration, pollDue, pollUnread } from '../src/lib/api.ts';
 import {
   Auth,
   accessKey,
@@ -331,6 +331,24 @@ test('new GitHub(token) retries rate limits by default', async (t) => {
   await settle();
   t.mock.timers.tick(3000);
   assert.equal((await user).login, 'octocat');
+});
+
+test('thread requests refuse an id that is not all digits, before fetching', async () => {
+  const gh = new GitHub(TOKEN);
+  const hostile = ['../../user', '7/../../../user', '7?x=1', '7#x', ' 7', '', '7/subscription', '%2e%2e', 7, null];
+  for (const id of hostile) {
+    for (const request of [
+      () => gh.getThread(id),
+      () => gh.markRead(id),
+      () => gh.markDone(id),
+      () => gh.unsubscribe(id),
+      () => gh.resubscribe(id),
+    ]) {
+      await assert.rejects(request(), (e) => e instanceof ApiError && e.status === 0, JSON.stringify(id));
+    }
+  }
+  assert.equal(calls.length, 0, 'nothing reached fetch()');
+  assert.ok(isThreadId('7') && isThreadId('12345678901234567890'));
 });
 
 // ---------------------------------------------------------------- conditional thread requests

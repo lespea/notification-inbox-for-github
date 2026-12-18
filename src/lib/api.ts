@@ -29,6 +29,25 @@ function apiUrl(path: string): URL {
   return url;
 }
 
+/**
+ * Whether `id` looks like a notification thread id: all digits, as GitHub's are. Thread ids don't
+ * only come from GitHub: the opened and restored threads are kept in storage.local (settings.ts),
+ * which the script the extension runs in github.com pages can write too.
+ */
+export function isThreadId(id: unknown): id is string {
+  return typeof id === 'string' && /^\d{1,32}$/.test(id);
+}
+
+/**
+ * The API path of a notification thread; throws an ApiError (status 0) for anything but a thread
+ * id. The id becomes part of the path, so one like "../../user" would name any other API path, for
+ * every method the thread requests use.
+ */
+function threadPath(threadId: string): string {
+  if (!isThreadId(threadId)) throw new ApiError(0, 'Not a notification thread id');
+  return `/notifications/threads/${threadId}`;
+}
+
 function linkRel(header: string | null, rel: string): string | null {
   const m = header?.match(new RegExp(`<([^>]+)>;\\s*rel="${rel}"`));
   return m ? m[1] : null;
@@ -376,15 +395,11 @@ export class GitHub {
    * Each call returns a fresh object; callers mutate threads and put them in reactive state.
    */
   async getThread(threadId: string): Promise<Thread> {
+    const path = threadPath(threadId);
     const cached = this.#threads.get(threadId);
     let res: Response;
     try {
-      res = await this.req(
-        'GET',
-        `/notifications/threads/${threadId}`,
-        undefined,
-        cached && { 'If-None-Match': cached.etag },
-      );
+      res = await this.req('GET', path, undefined, cached && { 'If-None-Match': cached.etag });
     } catch (e) {
       if (e instanceof ApiError && (e.status === 404 || e.status === 410)) this.#threads.delete(threadId);
       throw e;
@@ -398,25 +413,26 @@ export class GitHub {
     return thread;
   }
 
-  markRead(threadId: string) {
-    return this.req('PATCH', `/notifications/threads/${threadId}`);
+  async markRead(threadId: string) {
+    return this.req('PATCH', threadPath(threadId));
   }
 
-  markDone(threadId: string) {
+  async markDone(threadId: string) {
+    const path = threadPath(threadId);
     this.#threads.delete(threadId);
-    return this.req('DELETE', `/notifications/threads/${threadId}`);
+    return this.req('DELETE', path);
   }
 
-  unsubscribe(threadId: string) {
-    return this.req('PUT', `/notifications/threads/${threadId}/subscription`, { ignored: true });
+  async unsubscribe(threadId: string) {
+    return this.req('PUT', `${threadPath(threadId)}/subscription`, { ignored: true });
   }
 
   /**
    * Takes unsubscribe() back: "Set a thread subscription" with `ignored: false` subscribes to a
    * thread that was ignored. (DELETE on the subscription is not the undo; that one mutes the thread.)
    */
-  resubscribe(threadId: string) {
-    return this.req('PUT', `/notifications/threads/${threadId}/subscription`, { ignored: false });
+  async resubscribe(threadId: string) {
+    return this.req('PUT', `${threadPath(threadId)}/subscription`, { ignored: false });
   }
 
   /** Marks every notification in the repo updated at or before `lastReadAt` as read. */
