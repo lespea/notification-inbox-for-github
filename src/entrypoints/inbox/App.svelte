@@ -251,7 +251,7 @@
       >
     {/if}
     <button type="button" class="link-btn" title="Keyboard shortcuts" onclick={() => help.open()}>Shortcuts <kbd>?</kbd></button>
-    <a href="https://github.com/notifications?native=1" title="GitHub's own page (no redirect for this tab)">GitHub view</a>
+    <a href="https://github.com/notifications?native=1" title="GitHub's own page (this tab then stays on it)">GitHub view</a>
     <button type="button" class="link-btn" onclick={openSettings}>Settings</button>
   </nav>
 </header>
@@ -272,7 +272,7 @@
         <button type="button" class="btn btn-sm" onclick={() => inbox.load(true)}
           >{inbox.loading ? 'Trying again…' : 'Try again'}</button
         >
-        <a href="https://github.com/notifications?native=1" title="GitHub's own page (no redirect for this tab)"
+        <a href="https://github.com/notifications?native=1" title="GitHub's own page (this tab then stays on it)"
           >Open GitHub's notifications</a
         >
       </span>
