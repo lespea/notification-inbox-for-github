@@ -12,6 +12,7 @@ export function pageHost(): InboxHost {
       document.title = title;
     },
     onKeydown: (fn) => listen(window, 'keydown', fn),
+    scrollToTop: () => window.scrollTo({ top: 0 }),
     // Closing or reloading drops whatever is still to be sent (it lives in this page).
     guardLeaving: (busy) =>
       listen<BeforeUnloadEvent>(window, 'beforeunload', (e) => {

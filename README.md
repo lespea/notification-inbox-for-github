@@ -54,9 +54,12 @@ A replacement for `github.com/notifications` built on the GitHub API:
   until a load works. Rows already listed stay, and the notice says which refresh they are from. If
   Firefox no longer lets the extension reach `api.github.com` (the permission was taken away in
   `about:addons`), it says that instead and points to **Grant access** on the settings page.
-- `github.com/notifications`, the bell and `g n` all redirect to the inbox. Use
-  `github.com/notifications?native=1` for GitHub's own page (stays native for that tab; `?native=0`
-  undoes it).
+- **In `github.com/notifications` itself**: where GitHub is signed in as the same account, the inbox
+  is drawn in GitHub's page in place of its list (GitHub's header stays), so the bell, `g n` and
+  links to it all land in it. GitHub's own shortcuts keep working outside the inbox (`g` and the key
+  after it are always GitHub's). Use `github.com/notifications?native=1` for GitHub's own page
+  (stays native for that tab; `?native=0` undoes it), or turn this off in the settings. The toolbar
+  button then brings an inbox already open to the front, or opens `github.com/notifications`.
 
 ## Privacy
 
@@ -93,6 +96,11 @@ A replacement for `github.com/notifications` built on the GitHub API:
   says how much is still stored and offers to delete it. What is older than the retention setting is
   removed by the background when an inbox tab starts and about once a day after, signed in or not,
   with or without an inbox tab open.
+- **In github.com pages.** The extension's scripts there hold no token and send no request to GitHub
+  of their own: the inbox drawn in `github.com/notifications` asks the background, as the
+  extension's inbox page does. To decide whether to draw it without waking the background on every
+  page, the background keeps the account's login (no secret) in the extension's ordinary storage,
+  where those scripts read it and compare it with the login GitHub's page names.
 - The only other requests are repository owners' avatars from `avatars.githubusercontent.com`,
   without any token. The extension pages' Content-Security-Policy lets them connect to nothing else.
   There are no servers of ours and no analytics.
@@ -112,8 +120,8 @@ A replacement for `github.com/notifications` built on the GitHub API:
    stored unencrypted in the browser profile. The extension only uses it to read issue and pull
    request state, so leave it out unless you want those icons. To change your mind later, use
    **Change access…** (you stay signed in until the new sign-in completes).
-3. Open the inbox with the toolbar button, or any `github.com/notifications` link. When a credential
-   is already there at install time, the inbox opens instead of the settings page.
+3. Open the inbox with the toolbar button, or go to `github.com/notifications`. When a credential is
+   already there at install time, the inbox opens instead of the settings page.
 
 **Personal access token instead.** Under **Advanced: use a personal access token instead** the
 settings page still takes a **classic** token, as before: for organizations that won't approve the
@@ -165,7 +173,8 @@ used.)
 
 ```
 src/
-  entrypoints/      background.ts, content.ts (github.com redirect), inbox/, options/
+  entrypoints/      background.ts, content.ts (github.com: full loads into the inbox),
+                    inpage.content/ (the inbox drawn in github.com/notifications), inbox/, options/
   components/       RepoGroup, Row, BulkBar, Chips, TypeIcon, HelpDialog, SignIn, HistoryView,
                     HistoryRow, RepoPicker (combobox), HistorySettings
   lib/              api.ts (REST/GraphQL client), api-relay.ts (what the background sends for the
@@ -176,7 +185,8 @@ src/
                     inbox may ask of it) + history-service.ts (the background's side), recorder.ts,
                     history-view.svelte.ts, host.ts (what the inbox needs from the page it is drawn
                     in; inbox/page-host.ts for the extension's page), inbox-relay.ts (the tabs the
-                    background opens for the inbox), …
+                    background opens for the inbox), inpage.ts (where the inbox is drawn in
+                    github.com), …
 public/icon.svg
 scripts/lint-addon.sh   Mozilla add-on lint with a two-entry allowlist (see the script)
 tests/unit.mjs          unit tests: API client, sign-in and token renewal, URL helpers (no build, no network)
@@ -186,6 +196,7 @@ tests/history.unit.mjs  unit tests for the history store, the recorder and the b
 tests/credentials.unit.mjs  unit tests for the credentials database (on fake-indexeddb)
 tests/smoke.mjs         fast headless-DOM test of the built inbox against live data
 tests/firefox.mjs       real Firefox (WebDriver BiDi) end-to-end test + screenshots
+tests/github-standin.mjs  stand-ins for github.com's pages (its structure and real CSP) in that test
 ```
 
 ## Building from source
@@ -275,6 +286,12 @@ page and fakes GitHub at the background's `fetch()`. The Firefox run signs in fr
 page, renews an expired token with three inbox tabs open (exactly one refresh), and checks the
 refused-refresh, change-of-scopes and sign-out paths. Live runs use a personal access token and
 never sign in (the sign-in URLs are failed at the network layer).
+
+No Firefox run loads a real github.com page: every one is answered by a stand-in
+(`tests/github-standin.mjs`) with GitHub's page structure and its real Content-Security-Policy. The
+fixture runs check the inbox drawn there: the list it replaces never shown, the stylesheet under
+that policy, GitHub's theme, which keys are the inbox's and which GitHub's, a page body replaced
+under it, in-page navigation, containers, and where it is not drawn.
 
 ### CI
 

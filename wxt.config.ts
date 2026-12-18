@@ -78,6 +78,9 @@ export default defineConfig({
     permissions: ['storage', 'alarms'],
     host_permissions: ['https://api.github.com/*', 'https://github.com/*'],
     action: { default_title: 'GitHub notifications', default_icon: '/icon.svg' },
+    // The inbox drawn in github.com/notifications shows the icon in its header. (WXT adds the
+    // inbox's stylesheet for that page, which its content script fetches.)
+    web_accessible_resources: [{ resources: ['icon.svg'], matches: ['https://github.com/*'] }],
     // Every built extension (release builds and `wxt build --mode development`) gets the strict
     // policy. The dev server (`just dev`) is left with WXT's own dev policy: its pages load
     // scripts from and keep a WebSocket to localhost for hot reloading, and Vite injects styles

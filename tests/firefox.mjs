@@ -1,8 +1,8 @@
 // End-to-end test in a real (headless) Firefox, driven over WebDriver BiDi.
 //
 // Installs the BUILT extension (.output/firefox-mv3) as a temporary add-on in a throwaway profile,
-// opens the inbox, exercises it, checks the github.com redirect and the about:addons settings, and
-// saves screenshots to .output/screenshots/.
+// opens the inbox, exercises it, checks the inbox drawn in github.com/notifications (fixtures) and
+// the about:addons settings, and saves screenshots to .output/screenshots/.
 //
 // Live (default): your token and real notifications. Mutating API calls are blocked twice: at the
 // network layer every non-GET request to api.github.com except GraphQL queries is failed, and in the
@@ -13,6 +13,9 @@
 // the fake GitHub in tests/fake-github.mjs, and the checks are exact. No token needed (CI). The fake
 // also answers the two sign-in URLs, so these runs sign in with GitHub from the settings page too.
 // Live runs never sign in: requests to the sign-in URLs are failed at the network layer.
+// In every run, github.com's pages are stand-ins (tests/github-standin.mjs): no real github.com
+// document is loaded. The inbox drawn in them is tested in fixtures runs only (it needs the
+// stand-in to be signed in as the extension's account).
 //
 // Usage: [GITHUB_TOKEN=…] node tests/firefox.mjs [--fixtures[=no-discussions]] [--dark] [--read] [--keep]
 //        FIREFOX=/path/to/firefox overrides the binary (default: firefox-developer-edition).
@@ -23,6 +26,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createFakeGitHub, expectedView } from './fake-github.mjs';
+import { standIn, standInBody } from './github-standin.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 // --dev-build: test the `just dev` build, whose token must come from its own DEV_GITHUB_TOKEN seed.
@@ -140,8 +144,8 @@ const send = (method, params = {}) =>
 
 await send('session.new', { capabilities: {} });
 
-// Network level, for every API request and the two sign-in URLs on github.com (exactly those: the
-// redirect tests below load real github.com pages):
+// Network level, for every API request, the two sign-in URLs and every github.com page:
+//  - github.com pages: stand-ins (github-standin.mjs), in every run;
 //  - live: let API reads through, fail anything that could change data, and every sign-in request;
 //  - fixtures: answer everything from the fake GitHub (one shared state), so nothing reaches GitHub.
 // Sign-in polls every second here (GitHub: 5 s).
@@ -164,6 +168,10 @@ let failLists = false;
 let userLookups = 0;
 /** Requests answered (or passed or failed) by each hook: `page` through BiDi, `background` in the parent process. */
 const hooked = { page: 0, background: 0 };
+/** github.com documents asked for (method, path and query), all answered by stand-ins (github-standin.mjs). */
+const githubDocs = [];
+/** Who the stand-ins say is signed in, and GitHub's theme setting in them (a test changes these). */
+const standInAs = { login: 'octocat', colorMode: 'auto' };
 
 /**
  * What the network layer does with one request: answer it (`{ status, headers, body }`), let it
@@ -171,6 +179,11 @@ const hooked = { page: 0, background: 0 };
  * are the request's, as an object.
  */
 async function decide({ method, url, headers, body }) {
+  // Every other github.com request is a page (or its favicon): a stand-in answers, in every run.
+  if (new URL(url).hostname === 'github.com' && !LOGIN_URLS.includes(url)) {
+    githubDocs.push(`${method} ${new URL(url).pathname}${new URL(url).search}`);
+    return standIn(url, standInAs);
+  }
   if (netFake) {
     if (failLists && method === 'GET' && new URL(url).pathname === '/notifications') return 'fail';
     if (method === 'GET' && url === 'https://api.github.com/user') userLookups++;
@@ -196,7 +209,8 @@ await send('network.addIntercept', {
   phases: ['beforeRequestSent'],
   urlPatterns: [
     { type: 'pattern', protocol: 'https', hostname: 'api.github.com' },
-    ...LOGIN_URLS.map((pattern) => ({ type: 'string', pattern })),
+    // The two login URLs, and every github.com page (stand-ins: no real github.com document loads).
+    { type: 'pattern', protocol: 'https', hostname: 'github.com' },
   ],
 });
 const requestBody = async (id) => {
@@ -340,7 +354,8 @@ const until = async (expr, ms = 30_000) => {
 const NAMED_KEYS = { Escape: '', Enter: '', Backspace: '\uE003' }; // WebDriver key codes
 const SHIFT = '\uE008';
 /** A capital letter is typed with Shift held, as on a keyboard: the inbox reads a letter's case from Shift. */
-const key = async (name) => {
+const key = (name) => keyIn(ctx, name);
+const keyIn = async (context, name) => {
   const value = NAMED_KEYS[name] ?? name;
   const press = [
     { type: 'keyDown', value },
@@ -348,7 +363,7 @@ const key = async (name) => {
   ];
   const shift = /^[A-Z]$/.test(name);
   await send('input.performActions', {
-    context: ctx,
+    context,
     actions: [
       {
         type: 'key',
@@ -916,7 +931,7 @@ if (fixtures && doneId) {
   await until(`!document.querySelector('[data-row="${unsubId}"]')`, 5000);
 }
 
-// Two inbox tabs at once (routine: the github.com redirect turns whatever tab you are in into one).
+// Two inbox tabs at once (routine: an inbox page and github.com/notifications, or two of either).
 if (legacyOpened) {
   await evaluate(
     `browser.tabs.create({ url: ${JSON.stringify(`${BASE}/inbox.html`)}, active: false }).then(() => true)`,
@@ -1579,107 +1594,419 @@ if (netFake) {
 // step) makes its GET /user from a browser the BiDi intercept doesn't cover, so with a token set
 // that one request would go to the real api.github.com (and with a sign-in, a refresh could go to
 // the real github.com). The sign-in was signed out above; drop the token too while still on an
-// extension page.
+// extension page. (The in-page tests next store it again, and sign out at their end.)
 if (fixtures) await setStored({ token: '' });
 
-// ---------------------------------------------------------------- github.com redirect
+// ---------------------------------------------------------------- the inbox in github.com/notifications
 
-// browsingContext.navigate and traverseHistory can return while the tab's previous document is
-// still the current one (seen on CI right after a history traversal: the next script.evaluate ran
-// in the old page, which the pending load then replaced). So before touching a page, wait until
-// the document that answers is the expected one and has finished loading.
-const settled = async (ok) => {
-  let seen = '';
-  for (let i = 0; i < 150; i++, await wait(100)) {
-    try {
-      const [href, state] = JSON.parse(await evaluate(`JSON.stringify([location.href, document.readyState])`));
-      seen = `${href} (${state})`;
-      if (ok(href) && state === 'complete') return href;
-    } catch {} // no document to ask in the middle of a navigation
-  }
-  throw new Error(`the tab did not settle on the expected page; last seen: ${seen}`);
-};
-const openGitHub = async (url) => {
-  await navigate(url);
-  await settled((href) => href === url);
-};
+// Fixtures only: the stand-in pages must be signed in as the extension's account. Every github.com
+// document is a stand-in (github-standin.mjs) with GitHub's structure and its real CSP header, so
+// no page script runs in it: what reaches the page is seen by listeners this test adds to it
+// (script.evaluate and preload scripts run in the page's own realm, as GitHub's script would).
+if (netFake) {
+  const INBOX = 'https://github.com/notifications';
+  /** In the page: the inbox's shadow root, or null. */
+  const SHADOW = `document.querySelector('ghni-inbox')?.shadowRoot`;
+  const waitFor = async (fn, ms = 20_000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await wait(200)) {
+      try {
+        if (await fn()) return true;
+      } catch {} // between documents
+    }
+    return false;
+  };
+  const untilIn = (context, expression, ms) => waitFor(() => evaluateIn(context, expression), ms);
+  /** Load `url` in `context` and wait for the document that answers to be it, and loaded. */
+  const load = async (context, url) => {
+    await send('browsingContext.navigate', { context, url, wait: 'complete' });
+    await untilIn(context, `location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`, 10_000);
+  };
+  const drawn = (context) => evaluateIn(context, `!!${SHADOW}?.querySelector('[data-inbox-root] header')`);
+  /** GitHub's page as it came: no inbox, its list shown and in place. */
+  const untouched = (context) =>
+    evaluateIn(
+      context,
+      `!document.querySelector('ghni-inbox') && !document.documentElement.classList.contains('ghni-inpage') &&
+       getComputedStyle(document.querySelector('main')).display !== 'none' && document.querySelector('main').childElementCount > 0`,
+    );
 
-await openGitHub('https://github.com/');
-await evaluate(
-  `(() => { const a = document.createElement('a'); a.href = '/notifications'; a.id = 'ghni-test'; a.textContent = 'n'; document.body.prepend(a); a.click(); return true; })()`,
-);
-let url = '';
-for (let i = 0; i < 50 && !url.startsWith(BASE); i++) {
-  await wait(200);
-  url = await urlOf();
+  // The account's login is published for the content scripts (storage.local) once a credential is stored.
+  await setStored({ token });
+  step(
+    "the background publishes the account's login for github.com's content scripts",
+    await until(`browser.storage.local.get('inboxLogin').then((r) => r.inboxLogin === 'octocat')`, 10_000),
+  );
+
+  // A tab in a container (a WebDriver BiDi user context), so that where opened tabs land can be checked.
+  const { userContext } = await send('browser.createUserContext', {});
+  const { context: gh } = await send('browsingContext.create', { type: 'tab', userContext });
+  // In every document of this tab, before the page's own script would run: note every state of
+  // GitHub's <main> as it is added and changed, and every key the page gets (GitHub listens on the
+  // document).
+  await send('script.addPreloadScript', {
+    contexts: [gh],
+    functionDeclaration: `() => {
+      window.__mainShown = [];
+      window.__keys = [];
+      document.addEventListener('keydown', (e) => window.__keys.push(e.key));
+      new MutationObserver(() => {
+        const main = document.querySelector('main');
+        if (main) window.__mainShown.push(getComputedStyle(main).display !== 'none' && !!main.offsetParent);
+      }).observe(document, { childList: true, subtree: true, attributes: true });
+    }`,
+  });
+  await load(gh, INBOX);
+  step('the inbox is drawn in github.com/notifications', await waitFor(() => drawn(gh)));
+  const rowsInPage = `${SHADOW}.querySelectorAll('[data-row]').length`;
+  step('...with the rows from GitHub (the fake)', await untilIn(gh, `${rowsInPage} > 0`));
+  const page = JSON.parse(
+    await evaluateIn(
+      gh,
+      `JSON.stringify((() => {
+        const host = document.querySelector('ghni-inbox');
+        const main = document.querySelector('main');
+        const root = host.shadowRoot.querySelector('[data-inbox-root]');
+        const icon = root.querySelector('header img');
+        return {
+          beforeMain: host.nextElementSibling === main && host.parentElement === document.querySelector('.application-main'),
+          mainHidden: getComputedStyle(main).display === 'none',
+          mainEmpty: main.childElementCount === 0 && !document.querySelector('[data-hotkey]'),
+          everShown: window.__mainShown.some(Boolean),
+          seen: window.__mainShown.length,
+          sticky: getComputedStyle(root.querySelector('header')).position,
+          font: getComputedStyle(root).fontFamily,
+          icon: icon?.complete && icon.naturalWidth > 0,
+          title: document.title,
+        };
+      })())`,
+    ),
+  );
+  step(
+    "...in a shadow root before GitHub's <main>, which is hidden from the first moment and emptied",
+    page.beforeMain && page.mainHidden && page.mainEmpty && !page.everShown && page.seen > 0,
+    JSON.stringify(page),
+  );
+  step(
+    "...styled under GitHub's Content-Security-Policy, with the extension's icon, and the count in the title",
+    page.sticky === 'sticky' &&
+      /Segoe UI|Noto Sans/.test(page.font) &&
+      page.icon &&
+      /^\(\d+\) Notifications$/.test(page.title),
+    `${page.sticky}, icon ${page.icon}, ${page.title}`,
+  );
+  console.log(
+    `  screenshot: ${await (
+      async () => {
+        const { data } = await send('browsingContext.captureScreenshot', { context: gh, origin: 'viewport' });
+        const file = join(SHOTS, `in-page${dark ? '-dark' : ''}.png`);
+        writeFileSync(file, Buffer.from(data, 'base64'));
+        return file;
+      }
+    )()}`,
+  );
+
+  // GitHub's theme, not the OS's: light, dark, and auto (the OS's: this run's `dark`).
+  const background = (mode) =>
+    evaluateIn(
+      gh,
+      `(document.documentElement.setAttribute('data-color-mode', '${mode}'),
+        new Promise((r) => setTimeout(r, 50)).then(() => getComputedStyle(${SHADOW}.querySelector('[data-inbox-root]')).backgroundColor))`,
+    );
+  const LIGHT = 'rgb(255, 255, 255)';
+  const DARK = 'rgb(13, 17, 23)';
+  const themes = [await background('dark'), await background('light'), await background('auto')];
+  step(
+    "the palette follows GitHub's theme: dark, light, and auto (the OS's)",
+    themes[0] === DARK && themes[1] === LIGHT && themes[2] === (dark ? DARK : LIGHT),
+    themes.join(' / '),
+  );
+
+  // Keys.
+  const inbox = (expr) => evaluateIn(gh, `(() => { const r = ${SHADOW}; return ${expr}; })()`);
+  const focusedRow = () => inbox(`r.querySelector('[data-row][data-focused]')?.dataset.row ?? null`);
+  const pageKeys = async () => JSON.parse(await evaluateIn(gh, `JSON.stringify(window.__keys.splice(0))`));
+  await evaluateIn(gh, `(document.activeElement?.blur(), window.__keys.length = 0, true)`);
+  const first = await focusedRow();
+  await keyIn(gh, 'j');
+  const second = await focusedRow();
+  step(
+    "an inbox key is the inbox's, and GitHub's page never sees it",
+    first !== null && second !== null && second !== first && (await pageKeys()).length === 0,
+    `${first} -> ${second}`,
+  );
+  await keyIn(gh, 'g');
+  await keyIn(gh, 'k');
+  step(
+    "g and the key after it are GitHub's (its chords), even where the inbox has that key",
+    (await focusedRow()) === second && JSON.stringify(await pageKeys()) === '["g","k"]',
+  );
+  await keyIn(gh, '/');
+  for (const ch of 'zzq') await keyIn(gh, ch);
+  step(
+    "typing in the inbox's filter stays in the inbox",
+    (await inbox(`r.activeElement?.matches('input[type=search]') && r.activeElement.value === 'zzq'`)) &&
+      (await pageKeys()).length === 0,
+  );
+  await keyIn(gh, 'Escape');
+  await inbox(
+    `(() => { const i = r.querySelector('input[type=search]'); i.value = ''; i.dispatchEvent(new Event('input')); return true; })()`,
+  );
+  await evaluateIn(gh, `(document.getElementById('gh-search').focus(), true)`);
+  const beforeField = await focusedRow();
+  await keyIn(gh, 'j');
+  step(
+    "a key typed in one of GitHub's own fields is GitHub's: the inbox doesn't act on it",
+    (await focusedRow()) === beforeField &&
+      (await pageKeys()).includes('j') &&
+      (await evaluateIn(gh, `document.getElementById('gh-search').value === 'j'`)),
+  );
+  await evaluateIn(gh, `(document.activeElement.blur(), true)`);
+  // Done, through the background, to the fake.
+  await untilIn(gh, `!!${SHADOW}.querySelector('[data-row][data-focused]')`, 5000);
+  const doneId = await focusedRow();
+  await keyIn(gh, 'e');
+  step(
+    'e marks the focused thread done, in GitHub (the fake)',
+    await waitFor(() => netFake.threads.find((t) => t.id === doneId)?.done === true, 10_000),
+    doneId,
+  );
+  step('...and the page never saw the e', !(await pageKeys()).includes('e'));
+
+  // A click on a row while some of its text is selected is a selection, not a click (Firefox's
+  // getSelection() sees into the shadow root).
+  const tabsIn = async () =>
+    (await allContexts()).filter((c) => c.url.startsWith('https://github.com/') && c.context !== gh);
+  const tabsBefore = (await tabsIn()).length;
+  const rowId = await focusedRow();
+  const selected = await inbox(`(() => {
+    const walk = document.createTreeWalker(r.querySelector('[data-row="${rowId}"]'), NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.textContent.trim().length > 3 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
+    });
+    const text = walk.nextNode();
+    getSelection().setBaseAndExtent(text, 0, text, Math.min(4, text.textContent.length));
+    const s = getSelection().toString();
+    r.querySelector('[data-row="${rowId}"]').click();
+    return s;
+  })()`);
+  await wait(800);
+  step(
+    'a click on a row with text selected in it opens nothing',
+    selected.length > 0 && (await tabsIn()).length === tabsBefore,
+    JSON.stringify(selected),
+  );
+  await evaluateIn(gh, `(getSelection().removeAllRanges(), true)`);
+  await inbox(`(r.querySelector('[data-row="${rowId}"]').click(), true)`);
+  let opened = [];
+  await waitFor(async () => {
+    opened = await tabsIn();
+    return opened.length > tabsBefore;
+  }, 10_000);
+  const openedTab = opened.at(-1);
+  step(
+    'a row opened from a tab in a container opens in the same container',
+    openedTab?.userContext === userContext && openedTab.userContext !== 'default',
+    `${openedTab?.url} in ${openedTab?.userContext}`,
+  );
+  if (openedTab) await send('browsingContext.close', { context: openedTab.context });
+  await send('browsingContext.activate', { context: gh });
+
+  // The page replaces its body (a Turbo render): the same element goes back, with its state.
+  await inbox(
+    `(() => { const i = r.querySelector('input[type=search]'); i.value = 'keep me'; i.dispatchEvent(new Event('input')); return true; })()`,
+  );
+  await evaluateIn(gh, `(document.querySelector('ghni-inbox').__mark = 'same', true)`);
+  const replaceBody = (path) =>
+    evaluateIn(
+      gh,
+      `(() => {
+        const doc = new DOMParser().parseFromString(${JSON.stringify(standInBody({ path, title: 'GitHub' }))}, 'text/html');
+        document.body.replaceWith(document.adoptNode(doc.body));
+        return true;
+      })()`,
+    );
+  await replaceBody('/notifications');
+  await wait(300);
+  const afterRender = JSON.parse(
+    await evaluateIn(
+      gh,
+      `JSON.stringify((() => {
+        const host = document.querySelector('ghni-inbox');
+        const main = document.querySelector('main');
+        return {
+          same: host?.__mark === 'same',
+          before: host?.nextElementSibling === main,
+          empty: main.childElementCount === 0,
+          filter: host?.shadowRoot.querySelector('input[type=search]').value,
+          shown: window.__mainShown.some(Boolean),
+        };
+      })())`,
+    ),
+  );
+  step(
+    'the body replaced under it: the same element back before the new <main>, which is emptied and never shown',
+    afterRender.same &&
+      afterRender.before &&
+      afterRender.empty &&
+      afterRender.filter === 'keep me' &&
+      !afterRender.shown,
+    JSON.stringify(afterRender),
+  );
+
+  // GitHub's own navigation away and back, in the same document.
+  await evaluateIn(gh, `(history.pushState({}, '', '/octo/other'), true)`);
+  await replaceBody('/octo/other');
+  await evaluateIn(gh, `(document.dispatchEvent(new Event('turbo:load')), true)`);
+  await wait(300);
+  step(
+    "leaving /notifications in the page takes the inbox out, and GitHub's next page is shown",
+    await evaluateIn(
+      gh,
+      `!document.querySelector('ghni-inbox') && !document.documentElement.classList.contains('ghni-inpage') &&
+       getComputedStyle(document.querySelector('main')).display !== 'none'`,
+    ),
+  );
+  // As Turbo does it: the visit is announced, the address changes, the new page is about to be drawn, then is.
+  await evaluateIn(
+    gh,
+    `(window.__mainShown.length = 0,
+      document.dispatchEvent(new CustomEvent('turbo:before-visit', { detail: { url: ${JSON.stringify(INBOX)} } })),
+      history.pushState({}, '', '/notifications'),
+      document.dispatchEvent(new CustomEvent('turbo:before-render', { detail: {} })),
+      true)`,
+  );
+  await replaceBody('/notifications');
+  await evaluateIn(gh, `(document.dispatchEvent(new Event('turbo:load')), true)`);
+  await wait(300);
+  step(
+    '...and coming back puts the same element back, with its state',
+    await evaluateIn(
+      gh,
+      `document.querySelector('ghni-inbox')?.__mark === 'same' &&
+       document.querySelector('ghni-inbox').shadowRoot.querySelector('input[type=search]').value === 'keep me' &&
+       document.querySelector('main').childElementCount === 0 && !window.__mainShown.some(Boolean)`,
+    ),
+  );
+  await inbox(
+    `(() => { const i = r.querySelector('input[type=search]'); i.value = ''; i.dispatchEvent(new Event('input')); return true; })()`,
+  );
+
+  // Hidden (another tab in front), it loads when the background's poll says the unread list changed.
+  const { context: front } = await send('browsingContext.create', { type: 'tab' });
+  step('(the github.com tab is hidden)', (await evaluateIn(gh, 'document.visibilityState')) === 'hidden');
+  const listedNow = JSON.parse(
+    await inbox(`JSON.stringify([...r.querySelectorAll('[data-row]')].map((x) => x.dataset.row))`),
+  );
+  const arriving = netFake.threads.find((t) => !t.unread && !t.done && !listedNow.includes(t.id));
+  assert.ok(arriving, 'no read thread left to make unread');
+  Object.assign(arriving, { unread: true, updated_at: new Date().toISOString() });
+  await evaluate(`browser.runtime.sendMessage({ type: 'poll' }).then(() => true)`);
+  step(
+    'a hidden in-page inbox loads when the background says the unread list changed',
+    await untilIn(gh, `!!${SHADOW}.querySelector('[data-row="${arriving.id}"]')`, 10_000),
+  );
+
+  // The toolbar button's way (here from the settings page's link): the inbox already open comes to
+  // the front (it is behind another tab now).
+  // (The tab may be on the settings page already: wait for the new document, not the old one.)
+  await evaluate(`(window.__left = true)`);
+  await goExt('options.html');
+  const openInboxLink = `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Open the inbox'))`;
+  await until(`!window.__left && !!${openInboxLink}`, 10_000);
+  await evaluate(`(${openInboxLink}.click(), true)`);
+  step(
+    "the settings page's Open the inbox brings the in-page inbox to the front",
+    await untilIn(gh, `document.visibilityState === 'visible'`, 5000),
+  );
+  await send('browsingContext.close', { context: front });
+
+  // The History view: its own entry (#history), Back leaves it, and a load on it starts in it.
+  await evaluateIn(gh, `(document.activeElement?.blur(), true)`);
+  await keyIn(gh, 'h');
+  step(
+    'h opens the History view, at github.com/notifications#history',
+    await untilIn(gh, `location.hash === '#history' && !!${SHADOW}.querySelector('[data-history]')`, 5000),
+  );
+  await send('browsingContext.traverseHistory', { context: gh, delta: -1 });
+  step(
+    '...Back leaves it',
+    await untilIn(
+      gh,
+      `location.hash === '' && !${SHADOW}.querySelector('[data-history]') && !!${SHADOW}.querySelector('[data-row]')`,
+      5000,
+    ),
+  );
+  await load(gh, `${INBOX}?from=test#history`);
+  step(
+    '...and a load on #history starts in it',
+    await untilIn(gh, `!!${SHADOW}?.querySelector('[data-history]')`, 10_000),
+  );
+  await load(gh, INBOX);
+
+  // Elsewhere on github.com, in a document without the inbox's script: a click on a link to
+  // /notifications, and GitHub's in-page arrival there, become full loads.
+  const { context: other } = await send('browsingContext.create', { type: 'tab', userContext });
+  const docsFor = () => githubDocs.filter((d) => d.startsWith('GET /notifications')).length;
+  await load(other, 'https://github.com/octo/other');
+  await evaluateIn(other, `(window.__old = true, true)`);
+  let docs = docsFor();
+  await evaluateIn(other, `(document.getElementById('gh-bell').click(), true)`);
+  step(
+    'a click on a /notifications link elsewhere on github.com is a full load, into the inbox',
+    (await untilIn(
+      other,
+      `!window.__old && location.pathname === '/notifications' && !!${SHADOW}?.querySelector('[data-row]')`,
+      10_000,
+    )) && docsFor() === docs + 1,
+  );
+  await load(other, 'https://github.com/octo/other');
+  await evaluateIn(
+    other,
+    `(window.__old = true, history.pushState({}, '', '/notifications'), dispatchEvent(new PopStateEvent('popstate')), true)`,
+  );
+  docs = docsFor();
+  step(
+    'arriving on /notifications in a document without the inbox script reloads into the inbox, once',
+    (await untilIn(other, `!window.__old && !!${SHADOW}?.querySelector('[data-row]')`, 10_000)) &&
+      (await wait(1000)) === undefined &&
+      docsFor() === docs + 1,
+  );
+
+  // Where it is not drawn, GitHub's page is left as it is.
+  standInAs.login = 'someone-else';
+  await load(other, `${INBOX}?as=other`);
+  await wait(500);
+  step('not drawn where GitHub is signed in as another account', await untouched(other));
+  standInAs.login = 'octocat';
+  await load(other, `${INBOX}?native=1`);
+  await wait(500);
+  const native1 = await untouched(other);
+  await load(other, INBOX);
+  await wait(500);
+  step('not drawn with ?native=1, and that sticks for the tab', native1 && (await untouched(other)));
+  await load(other, `${INBOX}?native=0`);
+  step('...until ?native=0', await waitFor(() => drawn(other)));
+  await evaluate(`browser.storage.local.set({ takeover: false }).then(() => true)`);
+  step(
+    'turning the takeover setting off while it is drawn gives GitHub its page back',
+    await waitFor(() => untouched(other), 10_000),
+  );
+  await load(other, `${INBOX}?takeover=off`);
+  await wait(500);
+  step('not drawn with the takeover setting off', await untouched(other));
+  await evaluate(`browser.storage.local.set({ takeover: true }).then(() => true)`);
+  await send('browsingContext.close', { context: other });
+
+  // Signed out while it is open: GitHub's page comes back; and with no credential it isn't drawn.
+  await setStored({ token: '' });
+  step('signing out while it is open gives GitHub its page back', await waitFor(() => untouched(gh), 10_000));
+  await load(gh, `${INBOX}?signed=out`);
+  await wait(500);
+  step('not drawn with no credential', await untouched(gh));
+  await send('browsingContext.close', { context: gh });
+  await send('browser.removeUserContext', { userContext });
 }
-step('clicking a /notifications link on github.com opens the inbox', url === `${BASE}/inbox.html`, url);
 
-// Page script can dispatch clicks with modifier keys set. Only a real (trusted) modifier-click
-// opens the inbox in a new tab; a synthetic one redirects the current tab like any other click.
-await openGitHub('https://github.com/');
-const tabsBefore = (await allContexts()).length;
-await evaluate(`(() => {
-  const a = document.createElement('a');
-  a.href = '/notifications';
-  a.textContent = 'n';
-  document.body.prepend(a);
-  for (const mod of ['ctrlKey', 'metaKey', 'shiftKey'])
-    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, [mod]: true }));
-  return true;
-})()`);
-url = '';
-for (let i = 0; i < 50 && !url.startsWith(BASE); i++) {
-  await wait(200);
-  url = await urlOf();
-}
-await wait(500); // time for a (wrong) new tab to show up
-const tabsAfter = (await allContexts()).length;
-step(
-  'a synthetic modifier-click redirects this tab and opens no new one',
-  url === `${BASE}/inbox.html` && tabsAfter === tabsBefore,
-  `${url}, ${tabsBefore} -> ${tabsAfter} tab(s)`,
-);
-
-// When the tab is on /notifications itself (direct load, Turbo, history) the inbox replaces that
-// history entry, so Back returns to the page before it instead of landing on the redirect again.
-// Signed out, github.com/notifications is a server redirect to the login page, so get there the
-// way Turbo does: pushState, then the popstate the content script listens for.
-const waitForUrl = async (ok) => {
-  let u = '';
-  for (let i = 0; i < 50; i++) {
-    await wait(200);
-    u = await urlOf();
-    if (ok(u)) break;
-  }
-  return u;
-};
-await openGitHub('https://github.com/');
-await evaluate(
-  `(history.pushState({}, '', '/notifications'), window.dispatchEvent(new PopStateEvent('popstate')), true)`,
-);
-url = await waitForUrl((u) => u.startsWith(BASE));
-step('being on /notifications opens the inbox', url === `${BASE}/inbox.html`, url);
-await send('browsingContext.traverseHistory', { context: ctx, delta: -1 });
-url = await waitForUrl((u) => !u.startsWith(BASE));
-step('Back from there skips the replaced /notifications entry', url === 'https://github.com/', url);
-// The page Back returned to may still be loading; let it finish before navigating on.
-await settled((href) => href === 'https://github.com/');
-
-await openGitHub('https://github.com/?native=1');
-// The test's own listener keeps the click from loading GitHub's /notifications (a sign-in redirect).
-await evaluate(`(() => {
-  const a = document.createElement('a');
-  a.href = '/notifications';
-  a.textContent = 'n';
-  a.addEventListener('click', (e) => e.preventDefault());
-  document.body.prepend(a);
-  a.click();
-  return true;
-})()`);
-await wait(1000);
-url = await urlOf();
-step('?native=1 disables the redirect for the tab', url.startsWith('https://github.com/'), url);
+if (!netFake) console.log('  (the inbox in github.com/notifications is checked in fixtures runs only)');
 
 // ---------------------------------------------------------------- about:addons
 

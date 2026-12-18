@@ -1,6 +1,7 @@
 // Where the inbox is drawn. The same UI (inbox/App.svelte and everything under it) has two hosts:
-// the extension's own page, inbox.html, which it has to itself, and (to come) github.com's
-// notifications page, where a content script draws it in a shadow root under GitHub's header.
+// the extension's own page, inbox.html, which it has to itself (inbox/page-host.ts), and
+// github.com's notifications page, where a content script draws it in a shadow root under GitHub's
+// header (inpage.content/in-page.ts).
 // Everything the UI would otherwise take from the document it assumes it owns comes from here, so
 // that it runs unchanged in either: the element it is drawn in, whether it can be seen, the tab's
 // title, the keyboard, leaving the page, the History view's place in the tab's history, and the
@@ -28,6 +29,8 @@ export interface InboxHost {
    * `e.target`: from outside a shadow root that is the root's host. Returns the function that stops it.
    */
   onKeydown(fn: (e: KeyboardEvent) => void): () => void;
+  /** Scroll the top of the inbox into view (the extension's page: the page's top). */
+  scrollToTop(): void;
   /** Ask before the page is left (closed, reloaded) while `busy()` is true. Returns the function that stops it. */
   guardLeaving(busy: () => boolean): () => void;
   /** The History view's entry in the tab's history. */

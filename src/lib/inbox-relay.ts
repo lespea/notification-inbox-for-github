@@ -22,6 +22,10 @@ export const API_ACCESS_MESSAGE = 'api-access';
 export const UNREAD_CHANGED_MESSAGE = 'unread-changed';
 /** Background → inbox: the toolbar button brought this inbox to the front; it loads. */
 export const INBOX_FOCUSED_MESSAGE = 'inbox-focused';
+/** Background → a github.com notifications tab: is the inbox drawn here? (Answers true if so.) */
+export const INBOX_HERE_MESSAGE = 'inbox-here';
+/** An extension page → background: bring an inbox to the front, or open one (the toolbar button's way). */
+export const SHOW_INBOX_MESSAGE = 'show-inbox';
 /**
  * Background → an inbox drawn in github.com: the stored credentials changed. (The extension's own
  * pages hear it from storage.session, which content scripts can't read.)

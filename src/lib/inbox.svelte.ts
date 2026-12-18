@@ -572,7 +572,7 @@ class Inbox {
     let i = cur ? withRows.findIndex((g) => g.repo === cur.repo) : -1;
     i = i < 0 ? (delta > 0 ? 0 : withRows.length - 1) : Math.max(0, Math.min(withRows.length - 1, i + delta));
     this.setFocus(this.shown(withRows[i])[0].id);
-    if (i === 0) window.scrollTo({ top: 0 });
+    if (i === 0) host().scrollToTop();
   }
 
   /** The id focus should move to if `ids` disappear. */

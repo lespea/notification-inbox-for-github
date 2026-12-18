@@ -2,8 +2,8 @@ import { type Browser, browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { ApiError, GitHub, type LastPoll, pollUnread, type Transport, tokenTransport } from '../lib/api';
 import { ACCOUNT_MESSAGE, API_MESSAGE, serveApiMessage } from '../lib/api-relay';
-import { ACCOUNT_CHANGED, accountKey, accountSummary } from '../lib/auth';
-import { openHistory, pruneStoredHistory, sha256 } from '../lib/history';
+import { ACCOUNT_CHANGED, accountKey, accountSummary, type Credential } from '../lib/auth';
+import { cachedLogin, openHistory, pruneStoredHistory, sha256 } from '../lib/history';
 import { HISTORY_MESSAGE } from '../lib/history-relay';
 import { type HistoryAccount, HistoryService } from '../lib/history-service';
 import {
@@ -11,9 +11,12 @@ import {
   CREDENTIALS_CHANGED_MESSAGE,
   checkOpenTab,
   INBOX_FOCUSED_MESSAGE,
+  INBOX_HERE_MESSAGE,
   OPEN_TAB_MESSAGE,
+  SHOW_INBOX_MESSAGE,
   UNREAD_CHANGED_MESSAGE,
 } from '../lib/inbox-relay';
+import { INBOX_LOGIN_KEY } from '../lib/inpage';
 import { getAccountSummary, getCredential, onCredentialsChanged, savePat, tokenSource } from '../lib/session';
 import { getSettings, inboxUrl, openSettingsTab, settingsUrl } from '../lib/settings';
 
@@ -39,20 +42,14 @@ const PRUNED_AT = 'historyPrunedAt';
 
 // biome-ignore format: one variant per line reads better than a packed union
 type Message =
-  | { type: 'open-inbox'; newTab?: boolean; replace?: boolean }
   | { type: 'badge'; count: number }
   | { type: 'poll' }
   | { type: typeof OPEN_TAB_MESSAGE }
   | { type: typeof API_ACCESS_MESSAGE }
+  | { type: typeof SHOW_INBOX_MESSAGE }
   | { type: typeof API_MESSAGE }
   | { type: typeof ACCOUNT_MESSAGE }
   | { type: typeof HISTORY_MESSAGE };
-
-/**
- * `loadReplace` is Firefox-only (the load replaces the tab's current history entry instead of
- * adding one) and is missing from the Chrome-derived wxt/browser types.
- */
-type UpdateProperties = Browser.tabs.UpdateProperties & { loadReplace?: boolean };
 
 function setBadge(count: number | '!' | '') {
   const text = count === '' || count === 0 ? '' : typeof count === 'number' && count > 99 ? '99+' : String(count);
@@ -118,6 +115,7 @@ async function poll({ fresh = false, timed = false } = {}) {
     if (!polled) return;
     await browser.storage.session.set({ [LAST_POLL]: polled.last });
     setBadge(polled.last.count);
+    publishLogin(); // a lookup that failed before (offline) is tried again
     // Inbox tabs that are hidden don't poll; this is how they hear that there is something new.
     // (After a change of credentials every tab loads again by itself.)
     if (polled.changed && !fresh) tellInboxes({ type: UNREAD_CHANGED_MESSAGE });
@@ -206,8 +204,68 @@ async function historyAccount(): Promise<HistoryAccount | null> {
     tokenHash,
     // Tied to this token: should another credential be in use by the time it goes out, it fails.
     // No waiting out rate limits in this suspendable page; the next request asks again.
-    lookUp: async () => (await new GitHub(tokenSource({ account: accountKey(cred) }), { retries: 0 }).user()).login,
+    lookUp: () => loginOf(cred),
   };
+}
+
+/**
+ * storage.session key: the login of the pasted token in use, under its SHA-256, once GitHub has
+ * said whose it is. storage.session is not open to content scripts, so unlike the copy published
+ * for them (INBOX_LOGIN_KEY) it can be trusted; it lasts until the browser closes.
+ */
+const TOKEN_LOGIN = 'tokenLogin';
+/** Lookups under way while this page is awake, by token hash: one GET /user per token. */
+const lookups = new Map<string, Promise<string>>();
+
+/**
+ * The login of `cred`: a sign-in's as stored; a pasted token's as GitHub said it once, remembered
+ * in this session or (with the history on) in the history's database, else asked now.
+ */
+async function loginOf(cred: Credential): Promise<string> {
+  if (cred.kind === 'oauth') return cred.oauth.login;
+  const hash = await sha256(cred.token);
+  if (!hash) throw new Error("Can't identify the personal access token: WebCrypto is unavailable");
+  const known = (await browser.storage.session.get(TOKEN_LOGIN))[TOKEN_LOGIN] as
+    | { hash?: string; login?: unknown }
+    | undefined;
+  if (known?.hash === hash && typeof known.login === 'string') return known.login;
+  let lookup = lookups.get(hash);
+  if (!lookup) {
+    lookup = (async () => {
+      let login: string | null = null;
+      // The history remembers it too (HistoryService), across restarts; not opened when it is off.
+      if ((await getSettings()).historyEnabled) {
+        const db = await historyDatabase();
+        if (db) login = await cachedLogin(db, hash);
+      }
+      // Tied to this token: should another credential be in use by the time it goes out, it fails.
+      // No waiting out rate limits in this suspendable page; the next request asks again.
+      login ??= (await new GitHub(tokenSource({ account: accountKey(cred) }), { retries: 0 }).user()).login;
+      await browser.storage.session.set({ [TOKEN_LOGIN]: { hash, login } });
+      return login;
+    })().finally(() => lookups.delete(hash));
+    lookups.set(hash, lookup);
+  }
+  return lookup;
+}
+
+/**
+ * Publish the login of the account in use for the content scripts (INBOX_LOGIN_KEY says what for,
+ * and why a wrong value there does no harm), or null for none. Run when the credentials change,
+ * at startup, and after a poll (which retries one that failed, offline say).
+ */
+async function publishLogin() {
+  const cred = await getCredential();
+  let login: string | null = null;
+  if (cred) {
+    try {
+      login = (await loginOf(cred)).toLowerCase();
+    } catch (e) {
+      console.warn('could not find out which GitHub account the token is', e);
+    }
+  }
+  const stored = (await browser.storage.local.get(INBOX_LOGIN_KEY))[INBOX_LOGIN_KEY] ?? null;
+  if (stored !== login) await browser.storage.local.set({ [INBOX_LOGIN_KEY]: login });
 }
 
 const history = new HistoryService({
@@ -255,15 +313,31 @@ async function tellInboxes(message: { type: string }, which?: { ownPages?: boole
   }
 }
 
+/** Whether the inbox is drawn in this github.com tab now (it answers when it is). */
+const drawnIn = (tab: Browser.tabs.Tab) =>
+  tab.id == null
+    ? Promise.resolve(false)
+    : browser.tabs.sendMessage(tab.id, { type: INBOX_HERE_MESSAGE }).then(
+        (r) => r === true,
+        () => false,
+      );
+
 /**
- * Bring an inbox page to the front if there is one (the one in front in its window, else the one
- * used last), otherwise open a new one. The inbox brought to the front is told, and loads.
+ * The toolbar button (and the settings page's "Open the inbox"). With takeover on and a credential,
+ * the inbox is github.com/notifications: an inbox already open (drawn there, or the extension's
+ * page) comes to the front, else that address opens. Otherwise the extension's page, as before.
+ * The one brought to the front is the one in front in its window, else the one used last; it is
+ * told, and loads.
  */
 async function openInbox() {
-  const tabs = await inboxTabs({ inPage: false });
-  const tab = tabs.find((t) => t.active) ?? tabs.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
+  const inPage = (await getSettings()).takeover && (await getCredential()) !== null;
+  const tabs = await inboxTabs({ inPage });
+  const open = (
+    await Promise.all(tabs.map(async (t) => (t.url?.startsWith(inboxUrl()) || (await drawnIn(t)) ? t : null)))
+  ).filter((t) => t !== null);
+  const tab = open.find((t) => t.active) ?? open.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0];
   if (tab?.id == null) {
-    await browser.tabs.create({ url: inboxUrl() });
+    await browser.tabs.create({ url: inPage ? IN_PAGE_INBOX : inboxUrl() });
     return;
   }
   await browser.tabs.update(tab.id, { active: true });
@@ -295,9 +369,13 @@ export default defineBackground(() => {
     await seeded;
     // First install: settings to sign in, or straight to the inbox if there already is a credential
     // (kept storage, or a dev profile with a seeded token).
+    publishLogin();
     if (reason === 'install') await ((await getCredential()) ? openInbox() : openSettingsTab());
   });
-  browser.runtime.onStartup.addListener(() => ensureAlarm(true));
+  browser.runtime.onStartup.addListener(() => {
+    ensureAlarm(true);
+    publishLogin();
+  });
 
   // The promise is returned: while a listener's promise is pending Firefox puts off suspending
   // this page (once), which matters when the poll is renewing the sign-in.
@@ -319,6 +397,7 @@ export default defineBackground(() => {
   // inboxes drawn in github.com are told (the extension's own pages hear it from storage.session).
   onCredentialsChanged(() => {
     poll({ fresh: true });
+    publishLogin();
     tellInboxes({ type: CREDENTIALS_CHANGED_MESSAGE }, { ownPages: false });
   });
 
@@ -331,17 +410,10 @@ export default defineBackground(() => {
     // type is only what it should look like, and every field is checked before use.
     const msg = raw as Message | null | undefined;
     switch (msg?.type) {
-      // from the github.com content script
-      case 'open-inbox': {
-        if (msg.newTab === true || sender.tab?.id == null) {
-          return browser.tabs.create({ url: inboxUrl(), active: true, openerTabId: sender.tab?.id });
-        }
-        const props: UpdateProperties = { url: inboxUrl() };
-        // The tab is on github.com/notifications itself: take over that history entry, so Back
-        // goes to the page before it instead of landing on the redirect again.
-        if (msg.replace === true) props.loadReplace = true;
-        return browser.tabs.update(sender.tab.id, props);
-      }
+      // The settings page's "Open the inbox": what the toolbar button does.
+      case SHOW_INBOX_MESSAGE:
+        if (fromOwnPage(sender)) return openInbox();
+        return;
       // From an inbox after it changes things, wherever it is drawn. So a github.com page's process
       // can set it too: all it can do is show a wrong number until the next poll or inbox update
       // (minutes at most), which tells it nothing and costs nothing.
@@ -361,8 +433,7 @@ export default defineBackground(() => {
       case API_ACCESS_MESSAGE:
         return browser.permissions.contains({ origins: ['https://api.github.com/*'] });
       // The inbox's GitHub requests and whose account it is. Taken from any of the extension's
-      // contexts: the inbox page now, and the inbox drawn in github.com by the content script
-      // later. So the sender proves nothing, and what may be sent is decided by the request alone
+      // contexts: the inbox page, and the inbox drawn in github.com by the content script. So the sender proves nothing, and what may be sent is decided by the request alone
       // (serveApiMessage checks it); the answer never holds a token.
       case API_MESSAGE:
         return serveApiMessage(raw, inboxTransport);

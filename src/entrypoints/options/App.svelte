@@ -5,8 +5,9 @@
   import LeftoverHistory from '../../components/LeftoverHistory.svelte';
   import SignIn from '../../components/SignIn.svelte';
   import { GitHub, parseTokenExpiration } from '../../lib/api';
+  import { SHOW_INBOX_MESSAGE } from '../../lib/inbox-relay';
   import { getCredential, getPat, onCredentialsChanged, savePat } from '../../lib/session';
-  import { DEFAULTS, getSettings, inboxUrl, type Settings, setSettings } from '../../lib/settings';
+  import { DEFAULTS, getSettings, type Settings, setSettings } from '../../lib/settings';
 
   const ORIGINS = ['https://api.github.com/*', 'https://github.com/*'];
   const TOKEN_BASE = 'https://github.com/settings/tokens/new?description=Notification%20Inbox%20(Firefox)';
@@ -269,7 +270,8 @@
     </fieldset>
     <label class="block">
       <input type="checkbox" bind:checked={s.takeover} onchange={() => save({ takeover: s.takeover })} />
-      Replace <code>github.com/notifications</code> with this inbox (bell icon, <kbd>g</kbd> <kbd>n</kbd>, direct links)
+      Show this inbox in <code>github.com/notifications</code> (bell icon, <kbd>g</kbd> <kbd>n</kbd>, direct links) where
+      GitHub is signed in as the same account. <code>github.com/notifications?native=1</code> shows GitHub's own list.
     </label>
     {#if s.workflow === 'read'}
       <label class="block">
@@ -312,5 +314,7 @@
     <p class="min-h-5 text-[0.875rem] text-open">{savedMsg}</p>
   </section>
 
-  <button type="button" class="link-btn" onclick={() => browser.tabs.create({ url: inboxUrl() })}>Open the inbox →</button>
+  <button type="button" class="link-btn" onclick={() => browser.runtime.sendMessage({ type: SHOW_INBOX_MESSAGE })}
+    >Open the inbox →</button
+  >
 </main>

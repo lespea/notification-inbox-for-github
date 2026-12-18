@@ -1,6 +1,7 @@
 // Unit tests for what the background sends on the inbox's behalf (src/lib/api-relay.ts), the
 // account summary the inbox gets instead of the credential (src/lib/auth.ts), the tabs it opens for
-// the inbox (src/lib/inbox-relay.ts) and the inbox's host helpers (src/lib/host.ts): `just unit`.
+// the inbox (src/lib/inbox-relay.ts), the inbox's host helpers (src/lib/host.ts) and where the inbox
+// is drawn in github.com (src/lib/inpage.ts): `just unit`.
 //
 // The sources are imported as they are (Node strips the types). The relay is run the way the
 // extension runs it: the inbox's GitHub client sends a message, which is structured-cloned to the
@@ -23,6 +24,7 @@ import { ACCOUNT_CHANGED, accessKey, accountKey, accountSummary } from '../src/l
 import { sha256 } from '../src/lib/history.ts';
 import { hashEntry, keyTarget } from '../src/lib/host.ts';
 import { checkOpenTab, TabRefused } from '../src/lib/inbox-relay.ts';
+import { drawsHere, isInboxUrl, isNative, noteNativeMode, pageLogin, parseUrl } from '../src/lib/inpage.ts';
 import { fetchPeek } from '../src/lib/peek.ts';
 import { createFakeGitHub } from './fake-github.mjs';
 
@@ -511,4 +513,65 @@ test('hashEntry(): pushes its own entry, and leaves by Back only if it is its ow
   win.history.state = null;
   entry.leave();
   assert.deepEqual(calls, ['push #history', 'back', 'replace /inbox.html']);
+});
+
+// ---------------------------------------------------------------- where the inbox is drawn in github.com
+
+test('isInboxUrl(): github.com/notifications with any query or hash, no sub-paths, no other host', () => {
+  const yes = [
+    'https://github.com/notifications',
+    'https://github.com/notifications/',
+    'https://github.com/notifications?query=is%3Aunread#history',
+  ];
+  const no = [
+    'https://github.com/notifications/beta',
+    'https://github.com/notificationsx',
+    'https://github.com/acme/notifications',
+    'https://gist.github.com/notifications',
+    'http://github.com/notifications',
+    'https://github.com.evil.example/notifications',
+  ];
+  for (const u of yes) assert.equal(isInboxUrl(new URL(u)), true, u);
+  for (const u of no) assert.equal(isInboxUrl(new URL(u)), false, u);
+});
+
+test('drawsHere(): takeover on, not native, and the page signed in as the account (any case)', () => {
+  const base = { takeover: true, native: false, account: 'octocat', page: 'octocat' };
+  assert.equal(drawsHere(base), true);
+  assert.equal(drawsHere({ ...base, account: 'OctoCat' }), true);
+  assert.equal(drawsHere({ ...base, takeover: false }), false);
+  assert.equal(drawsHere({ ...base, native: true }), false);
+  assert.equal(drawsHere({ ...base, page: 'someone-else' }), false);
+  assert.equal(drawsHere({ ...base, page: null }), false, 'signed out on github.com');
+  assert.equal(drawsHere({ ...base, account: null }), false, 'no credential');
+  assert.equal(drawsHere({ ...base, account: '' }), false);
+  assert.equal(drawsHere({ ...base, account: 7 }), false, 'storage.local holds something else');
+  assert.equal(drawsHere({ ...base, takeover: undefined }), true, 'the default is on');
+});
+
+test('native mode: ?native=1 sets it for the tab, ?native=0 clears it, anything else leaves it', () => {
+  const store = new Map();
+  const session = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v),
+    removeItem: (k) => store.delete(k),
+  };
+  noteNativeMode('?native=1', session);
+  assert.equal(isNative(session), true);
+  noteNativeMode('?query=x', session);
+  assert.equal(isNative(session), true, 'sticks for the tab');
+  noteNativeMode('?native=0', session);
+  assert.equal(isNative(session), false);
+});
+
+test("pageLogin(): who GitHub's page says is signed in, lower-cased; nobody for an empty or missing tag", () => {
+  const doc = (content) => ({
+    querySelector: (sel) =>
+      sel === 'meta[name="user-login"]' && content !== undefined ? { getAttribute: () => content } : null,
+  });
+  assert.equal(pageLogin(doc('OctoCat')), 'octocat');
+  assert.equal(pageLogin(doc('')), null);
+  assert.equal(pageLogin(doc(undefined)), null);
+  assert.equal(parseUrl({ toString: () => 'x' }, 'https://github.com/'), null, 'only strings');
+  assert.equal(parseUrl('/notifications', 'https://github.com/acme')?.href, 'https://github.com/notifications');
 });

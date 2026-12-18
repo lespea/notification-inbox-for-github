@@ -13,7 +13,7 @@ export type Workflow = 'done' | 'read';
 export interface Settings {
   workflow: Workflow;
   pollMinutes: number;
-  /** Redirect github.com/notifications to the inbox. */
+  /** Draw the inbox in github.com/notifications (where GitHub is signed in as the same account). */
   takeover: boolean;
   /** Rows shown per repo before "show N more". */
   repoCap: number;
