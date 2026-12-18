@@ -120,6 +120,11 @@
     if (document.visibilityState === 'visible' && Date.now() - inbox.lastFetch > 30_000) inbox.load(false);
   }
 
+  /** Closing or reloading drops whatever is still to be sent (it lives in this page): ask first. */
+  function onBeforeUnload(e: BeforeUnloadEvent) {
+    if (inbox.saving) e.preventDefault();
+  }
+
   $effect(() => {
     document.title = inbox.count ? `(${inbox.count}) Notifications` : 'Notifications';
   });
@@ -173,7 +178,7 @@
   const setShowRead = (showRead: Settings['showRead']) => setSettings({ showRead });
 </script>
 
-<svelte:window onkeydown={onKeydown} onpopstate={() => historyView.sync()} />
+<svelte:window onkeydown={onKeydown} onpopstate={() => historyView.sync()} onbeforeunload={onBeforeUnload} />
 <svelte:document onvisibilitychange={onVisibility} />
 
 <header bind:offsetHeight={headerH} class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-subtle px-5 py-2.5 max-md:px-3">
@@ -203,6 +208,9 @@
       <Sync class="size-4 {inbox.loading ? 'animate-spin' : ''}" />
     </button>
     <span class="text-xs text-muted">{inbox.status}</span>
+  {/if}
+  {#if inbox.saving}
+    <span class="text-xs text-muted" title="Changes still being sent to GitHub" data-saving>Saving {inbox.saving}…</span>
   {/if}
   <nav class="ml-auto flex items-center gap-3.5 text-[0.875rem]">
     {#if inbox.settings.historyEnabled}

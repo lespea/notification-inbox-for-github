@@ -12,7 +12,9 @@ A replacement for `github.com/notifications` built on the GitHub API:
   read-but-not-done apart from done, so the extension remembers what you opened. Threads you open on
   github.com directly, or mark read elsewhere, drop out of the list.
 - Done / mark read / unsubscribe update the UI **instantly**. The API call happens in the
-  background, and if it fails the row comes back with an error toast.
+  background, and if it fails the row comes back with an error toast. While calls are still going
+  out the header says so ("Saving 12…"), a refresh meanwhile doesn't bring the rows back, and
+  closing or reloading the tab asks first: the calls not yet sent would be lost.
 - **Undo** for Done and Unsubscribe: the call is sent right away, then a toast offers Undo for 10 s
   (or press `u`). Actions that follow within that time join the same toast, and Undo takes all of
   them back. Undo puts the rows back and keeps them listed (read) until you mark them done again,

@@ -45,6 +45,12 @@ export type PeekState =
 const PEEK_FRESH_MS = 60_000;
 /** How long after the last Done / Unsubscribe they can be undone (the toast shows that long). */
 const UNDO_MS = 10_000;
+/**
+ * A Done / Unsubscribe of one thread: `at` is null while the request is in flight, then when GitHub
+ * confirmed it. `withdrawn`: the thread was put back (Undo, "Restore to inbox", or another tab)
+ * while it was in flight, which outranks whatever the request says when it settles.
+ */
+type Removal = { at: number | null; withdrawn: boolean };
 const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 410);
 
 const byNewest = (a: Thread, b: Thread) => b.updated_at.localeCompare(a.updated_at);
@@ -94,6 +100,18 @@ class Inbox {
   #restored: OpenedMap = {};
   /** Thread id -> when this tab restored it: a fetch that started before then doesn't list it yet. */
   #restoredSince = new Map<string, number>();
+  /**
+   * Thread id -> this tab's Done / Unsubscribe of it. A fetch that started before GitHub confirmed
+   * the request may still list the thread as unread, so the thread is not listed again while the
+   * request is in flight, nor by such a fetch; one that started later is right again. The mirror
+   * image of #restoredSince.
+   */
+  #removing = new Map<string, Removal>();
+  /**
+   * Threads with a Done, Unsubscribe, mark-read or resubscribe still to be sent or answered. They
+   * live in this page only: closing it loses the rest, so the header shows the count and closing asks.
+   */
+  saving = $state(0);
   /** Settles once #opened is loaded from storage. */
   #openedLoaded: Promise<void> = Promise.resolve();
   #lastSelectId: string | null = null;
@@ -226,6 +244,8 @@ class Inbox {
         this.items = {};
         this.truncated = false;
         this.#localRead.clear();
+        // The previous account's requests still settle, but nothing they did is hidden here any more.
+        this.#removing.clear();
         this.selected.clear();
         this.notice = this.#gh
           ? null
@@ -316,8 +336,12 @@ class Inbox {
       if (epoch !== this.#epoch) return false;
       if (gone.length) this.#forgetOpened(gone);
       const listsRead = !this.doneMode && this.settings.showRead;
+      // Marked done before this fetch started: GitHub's answer already knows.
+      for (const [id, r] of this.#removing) if (r.at !== null && r.at < started) this.#removing.delete(id);
       const next: Record<string, Thread> = {};
       for (const n of items) {
+        // Marked done (or unsubscribed from) here, and GitHub may not have known when it answered.
+        if (this.#removing.has(n.id)) continue;
         // Unless read threads are listed anyway, a read thread is listed only while it's kept
         // (opened or restored). Skip one that was forgotten (marked done in another tab) while
         // this fetch was in flight.
@@ -434,6 +458,7 @@ class Inbox {
         // Restored in another tab (or this one, which has done all this already).
         if (this.#restored[id] === at) continue;
         this.#restored[id] = at;
+        this.#withdraw([id]);
         if (!(id in this.items)) missing = true;
       } else if (id in this.#restored) {
         // Forgotten in another tab: marked done there, or GitHub no longer has it.
@@ -570,14 +595,29 @@ class Inbox {
   /** One API call for a whole batch: all items fail together. */
   #batch(fn: () => Promise<unknown>) {
     return async (items: Thread[]) => {
+      this.saving += items.length;
       try {
         await fn();
         return [];
       } catch (e) {
         console.warn(e);
         return items;
+      } finally {
+        this.saving -= items.length;
       }
     };
+  }
+
+  /** runPool, with every item counted in `saving` from now (queued too) until its own call settles. */
+  #send<T>(items: T[], fn: (item: T) => Promise<unknown>): Promise<T[]> {
+    this.saving += items.length;
+    return runPool(items, async (n) => {
+      try {
+        await fn(n);
+      } finally {
+        this.saving--;
+      }
+    });
   }
 
   markRead(ids: string[]) {
@@ -585,7 +625,7 @@ class Inbox {
     if (!gh) return Promise.resolve();
     return this.#optimisticRead(
       this.#threads(ids).filter((n) => n.unread),
-      (xs) => runPool(xs, (n) => gh.markRead(n.id)),
+      (xs) => this.#send(xs, (n) => gh.markRead(n.id)),
       "Couldn't mark {n} notification(s) read",
     );
   }
@@ -635,27 +675,53 @@ class Inbox {
     this.#pushBadge();
   }
 
-  /** Optimistically remove rows, run `fn` per item, put failures back. Resolves to the ones that worked. */
-  async #removeWith(ids: string[], fn: (n: Thread) => Promise<unknown>, verb: string): Promise<Thread[]> {
+  /**
+   * Optimistically remove rows, run `fn` per item, put failures back. Resolves to the ones that
+   * worked and were not put back meanwhile (see Removal).
+   */
+  async #removeWith(gh: GitHub, ids: string[], fn: (n: Thread) => Promise<unknown>, verb: string): Promise<Thread[]> {
     const items = this.#threads(ids).map((n) => $state.snapshot(n) as Thread);
     if (!items.length) return [];
+    const mine = new Map<string, Removal>();
+    for (const n of items) {
+      const r: Removal = { at: null, withdrawn: false };
+      mine.set(n.id, r);
+      this.#removing.set(n.id, r);
+    }
+    const removal = (n: Thread) => mine.get(n.id) as Removal;
     this.#dropRows(ids);
-    const failed = await runPool(items, fn);
+    const failed = await this.#send(items, async (n) => {
+      await fn(n);
+      removal(n).at = Date.now();
+    });
+    const standing = items.filter((n) => !removal(n).withdrawn);
     const failedIds = new Set(failed.map((n) => n.id));
-    const worked = items.filter((n) => !failedIds.has(n.id));
+    for (const n of failed) if (this.#removing.get(n.id) === removal(n)) this.#removing.delete(n.id);
+    const worked = standing.filter((n) => !failedIds.has(n.id));
     this.#forgetOpened(worked.map((n) => n.id));
     if (failed.length) {
-      for (const n of failed) this.items[n.id] = n;
+      // Not into another account's list, and not over a row that was put back meanwhile.
+      if (gh === this.#gh) for (const n of standing) if (failedIds.has(n.id)) this.items[n.id] = n;
       this.#pushBadge();
       this.toast(`Couldn't ${verb} ${failed.length} notification(s)`, 'error');
     }
     return worked;
   }
 
+  /** Threads put back: no longer hidden from a refresh, and their Done / Unsubscribe in flight has no say. */
+  #withdraw(ids: string[]) {
+    for (const id of ids) {
+      const r = this.#removing.get(id);
+      if (!r) continue;
+      r.withdrawn = true;
+      this.#removing.delete(id);
+    }
+  }
+
   async markDone(ids: string[]) {
     const gh = this.#gh;
     if (!gh) return;
-    const worked = await this.#removeWith(ids, (n) => gh.markDone(n.id), 'mark done');
+    const worked = await this.#removeWith(gh, ids, (n) => gh.markDone(n.id), 'mark done');
     recorder.stamp(
       worked.map((n) => n.id),
       'done',
@@ -681,6 +747,7 @@ class Inbox {
     const gh = this.#gh;
     if (!gh || !ids.length) return;
     const done = await this.#removeWith(
+      gh,
       ids,
       async (n) => {
         await gh.unsubscribe(n.id);
@@ -746,6 +813,7 @@ class Inbox {
   /** Remember threads as restored (both workflows): listed, read or not, until marked done. */
   #keep(ids: string[]) {
     const at = Date.now();
+    this.#withdraw(ids);
     for (const id of ids) {
       this.#restored[id] = at;
       this.#restoredSince.set(id, at);
@@ -768,7 +836,7 @@ class Inbox {
     this.#pushBadge();
     let failedSub: Thread[] = [];
     if (resubscribe.length) {
-      failedSub = await runPool(resubscribe, (n) => gh.resubscribe(n.id));
+      failedSub = await this.#send(resubscribe, (n) => gh.resubscribe(n.id));
       recorder.stamp(
         resubscribe.filter((n) => !failedSub.includes(n)).map((n) => n.id),
         'resubscribed',
@@ -835,12 +903,15 @@ class Inbox {
   async resubscribe(id: string): Promise<boolean> {
     const gh = this.#gh;
     if (!gh) return false;
+    this.saving++;
     try {
       await gh.resubscribe(id);
     } catch (e) {
       console.warn(e);
       this.toast(`Couldn't resubscribe: ${(e as Error).message}`, 'error');
       return false;
+    } finally {
+      this.saving--;
     }
     recorder.stamp([id], 'resubscribed');
     this.toast('Subscribed to the thread again');

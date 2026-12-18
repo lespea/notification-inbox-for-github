@@ -1193,6 +1193,154 @@ if (fake) {
   );
 }
 
+// Done while a refresh runs. The DELETEs are held open: a refresh meanwhile must not list the rows
+// again, nor may one whose list GitHub answered before it had the DELETE; a Done that fails still
+// comes back. The header counts what is still being sent, and closing the page asks first.
+if (fake) {
+  await until(() => !$('.animate-spin'));
+  await dismissUndo();
+  // Threads of their own, unread and newest (so listed at the top), leaving the others as they are.
+  const template = fake.threads.find((t) => t.subject.type === 'Issue');
+  const fresh = ['a', 'b', 'c', 'd', 'e', 'f'].map((k, i) => {
+    const id = String(9001 + i);
+    const t = {
+      ...structuredClone(template),
+      id,
+      unread: true,
+      done: false,
+      updated_at: new Date(Date.now() + i).toISOString(),
+      last_read_at: null,
+      url: `https://api.github.com/notifications/threads/${id}`,
+      subscription_url: `https://api.github.com/notifications/threads/${id}/subscription`,
+    };
+    t.subject.title = `Pending ${k}`;
+    fake.threads.push(t);
+    return id;
+  });
+  const [a, b, c, d, e, f] = fresh;
+  const row = (id) => $(`[data-row="${id}"]`);
+  const doneBtn = (id) => row(id).querySelector('button[title^="Done"]');
+  const saving = () => $('[data-saving]')?.textContent.trim() ?? null;
+  const unloadAsks = () => {
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  };
+  /** DELETEs of these threads wait for their entry in `held` to be called (with a Response, or none: GitHub's). */
+  const holding = new Set();
+  const held = new Map();
+  /** Set: the next list is answered as GitHub has it now, but only once this resolves. */
+  let staleList = null;
+  let listAsked = false;
+  intercept = async (method, url, opts) => {
+    const id = url.match(/\/notifications\/threads\/(\d+)$/)?.[1];
+    if (method === 'DELETE' && holding.delete(id)) {
+      const gate = Promise.withResolvers();
+      held.set(id, gate.resolve);
+      return gate.promise;
+    }
+    if (method === 'GET' && new URL(url).pathname === '/notifications' && staleList) {
+      const gate = staleList;
+      staleList = null;
+      const r = fake.handle(method, url, null, opts.headers);
+      listAsked = true;
+      await gate.promise;
+      return new Response(r.body, { status: r.status, headers: r.headers });
+    }
+  };
+
+  await refresh();
+  step(
+    '(threads of its own listed, unread)',
+    fresh.every((id) => row(id)?.hasAttribute('data-unread')),
+  );
+  step('nothing being sent: no "Saving", and closing does not ask', saving() === null && !unloadAsks());
+
+  holding.add(a).add(b);
+  await click(doneBtn(a));
+  await click(doneBtn(b));
+  await until(() => held.size === 2);
+  step(
+    'Done with its DELETEs out: rows gone, the header says "Saving 2…"',
+    !row(a) && !row(b) && saving() === 'Saving 2…',
+    saving(),
+  );
+  step('...and closing the page asks first', unloadAsks());
+  await refresh();
+  step(
+    'a refresh meanwhile does not bring the rows back',
+    !row(a) && !row(b) && !!$('header').textContent.includes('Updated'),
+  );
+  held.get(a)();
+  step('...the count goes down as each is answered', await until(() => saving() === 'Saving 1…'), saving());
+  held.get(b)();
+  step(
+    'all answered: no "Saving", closing does not ask, and the rows stay gone',
+    (await until(() => saving() === null)) && !unloadAsks() && !row(a) && !row(b),
+  );
+  await refresh();
+  step('...also after the next refresh', !row(a) && !row(b) && fake.threads.find((t) => t.id === a).done);
+
+  // GitHub answers a list it put together before the DELETE arrived (its list lags behind).
+  holding.add(c);
+  await click(doneBtn(c));
+  await until(() => held.has(c));
+  staleList = Promise.withResolvers();
+  const releaseList = staleList.resolve;
+  await press('.');
+  await until(() => listAsked);
+  held.get(c)();
+  await until(() => saving() === null);
+  releaseList();
+  await until(() => !$('.animate-spin'));
+  await wait(20);
+  step('a list asked for before the DELETE was answered does not bring the row back', !row(c));
+
+  // A Done that fails, with a refresh while it is out.
+  holding.add(d);
+  await click(doneBtn(d));
+  await until(() => held.has(d));
+  await refresh();
+  step('(failing Done: the refresh leaves the row out while the DELETE is out)', !row(d));
+  const { warn } = console; // the inbox logs the failed call; expected here
+  console.warn = () => {};
+  held.get(d)(new Response('{}', { status: 500 }));
+  step(
+    'a Done that fails comes back, after a refresh too, with an error',
+    (await until(() => !!row(d))) && hasToast(/^Couldn't mark done 1 notification/) && saving() === null,
+    toastTexts().join(' | '),
+  );
+  console.warn = warn;
+  await refresh();
+  step('...and stays listed', !!row(d));
+
+  // Undo after a refresh that ran while the DELETE was out.
+  await dismissUndo();
+  holding.add(e);
+  await click(doneBtn(e));
+  await until(() => held.has(e));
+  await refresh();
+  held.get(e)();
+  await until(() => !!$('[data-undo]') && saving() === null);
+  await press('u');
+  step('Undo after a refresh meanwhile: the row is back', !!row(e));
+  await refresh();
+  step('...and stays listed after the next refresh', !!row(e) && `restored:${e}` in store);
+
+  // Another tab restores a thread while this tab's Done of it is out: the restore wins.
+  holding.add(f);
+  await click(doneBtn(f));
+  await until(() => held.has(f));
+  await storage.set({ [`restored:${f}`]: Date.now() });
+  step('restored in another tab while the Done is out: listed again', await until(() => !!row(f)));
+  held.get(f)();
+  await until(() => saving() === null);
+  await wait(50);
+  await refresh();
+  step('...and still listed, and remembered, once the Done is answered', !!row(f) && `restored:${f}` in store);
+  intercept = null;
+}
+
 console.log('\nintercepted (not sent):');
 for (const m of mutations) console.log(`  ${m}`);
 process.exit(0);
