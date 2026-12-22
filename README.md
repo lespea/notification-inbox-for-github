@@ -214,18 +214,25 @@ just release          # or: just release minor | major | 1.2.3
 just publish          # submit that version to AMO
 ```
 
-- `just release` runs `just ci` on a clean, up-to-date `main`, bumps `package.json`, commits
-  `Release vX.Y.Z`, tags and pushes it, then follows the Release workflow to the end (Ctrl-C only
-  stops watching; `just watch-release` re-attaches).
+- `just release`, on a clean, up-to-date `main`, drafts the version's section of
+  [CHANGELOG.md](CHANGELOG.md) with [git-cliff](https://git-cliff.org) from the `feat`, `fix` and
+  `perf` commits since the last tag (commits are Conventional Commits, see [AGENTS.md](AGENTS.md))
+  and opens it in `$VISUAL` / `$EDITOR`. A section you already wrote in CHANGELOG.md is used as it
+  is. It then runs `just ci`, bumps `package.json`, commits both as `chore(release): vX.Y.Z`, tags
+  and pushes it, and follows the Release workflow to the end. After a Ctrl-C, `just watch-release`
+  re-attaches.
 - That workflow (`.github/workflows/release.yml`, no secrets) reruns CI on the tag and creates a
-  **GitHub Release** with the extension zip, the AMO source zip, an unsigned `.xpi` and
-  `SHA256SUMS`.
+  **GitHub Release** with the changelog section as its notes, the extension zip, the AMO source zip,
+  an unsigned `.xpi` and `SHA256SUMS`.
 - `just publish` only runs on that tagged commit, once its Release exists, and requires its own zips
-  to match the Release's, so what goes to AMO is what CI checked. It uploads the source zip and the
-  listing text and reviewer notes from `amo-metadata.json`. The AMO keys never leave your machine.
-  Once AMO returns the signed `.xpi` (in `dist/`), it is attached to the GitHub Release as
+  to match the Release's, so what goes to AMO is what CI checked. It uploads the source zip, the
+  listing text and reviewer notes from `amo-metadata.json`, and the changelog section as the
+  version's release notes (shown on AMO and by Firefox on update). The AMO keys never leave your
+  machine. Once AMO returns the signed `.xpi` (in `dist/`), it is attached to the GitHub Release as
   `notification-inbox-for-github-X.Y.Z.xpi` and added to `SHA256SUMS`, after checking that it is the
   Release's build plus Mozilla's signature. If publishing stops before that, put the signed file in
   `dist/` and run `just attach-signed` (or `just attach-signed 0.4.0` for an older version).
 
-`just sign-unlisted` gets a signed `.xpi` in `dist/` for private use, without a public listing.
+`just amo-notes [X.Y.Z]` sets an already published version's AMO release notes to its CHANGELOG.md
+section (`--dry-run` prints them). `just sign-unlisted` gets a signed `.xpi` in `dist/` for private
+use, without a public listing.

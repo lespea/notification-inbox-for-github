@@ -80,8 +80,9 @@ zip: lint
     {{ pnpm }} exec wxt zip -b firefox
     scripts/check-release.sh {{ output }} ".output/notification-inbox-for-github-$(jq -r .version package.json)-sources.zip"
 
-# Cut a release from a clean, up-to-date main: run `just ci`, bump the version (patch, minor, major or
-# X.Y.Z), commit, tag vX.Y.Z and push both. The tag's workflow reruns CI and creates the GitHub Release;
+# Cut a release from a clean, up-to-date main: draft the version's CHANGELOG.md section (git-cliff,
+# opened in $EDITOR), run `just ci`, bump the version (patch, minor, major or X.Y.Z), commit, tag
+# vX.Y.Z and push both. The tag's workflow reruns CI and creates the GitHub Release;
 # this waits for it and fails if it does.
 [doc('Bump version, commit, tag vX.Y.Z, push, and watch CI create the GitHub Release')]
 release bump="patch":
@@ -97,8 +98,9 @@ watch-release tag="":
 # zip AMO requires. Only for a commit tagged by `just release` whose GitHub Release exists (CI
 # passed), and only if the local zips match that release's. The AMO API keys
 # (https://addons.mozilla.org/developers/addon/api/key/) are decrypted from fnox.toml
-# (API_JWT_ISSUER / API_JWT_SECRET) only for the signing step. The signed .xpi AMO returns is then
-# attached to the GitHub Release (see attach-signed).
+# (API_JWT_ISSUER / API_JWT_SECRET) only for the signing step. The version's CHANGELOG.md section
+# goes along as its release notes, and the signed .xpi AMO returns is then attached to the GitHub
+# Release (see attach-signed).
 [doc('Submit the tagged release to AMO, then attach the signed .xpi to its GitHub Release')]
 publish: publish-check-git zip
     mise exec -- scripts/check-publish.sh assets
@@ -115,6 +117,13 @@ attach-signed version="":
 [private]
 publish-check-git:
     mise exec -- scripts/check-publish.sh git
+
+# Set a version's release notes on AMO (what Firefox shows on update) to its CHANGELOG.md section.
+# `just publish` already sends them; this is for older versions or a fixed section. --dry-run
+# prints them without sending.
+[doc("Set a published version's AMO release notes from CHANGELOG.md (keys from fnox)")]
+amo-notes version="" *args:
+    {{ fnox }} exec --only 'API_JWT_*' -- mise exec -- node scripts/amo-release-notes.mjs {{ version }} {{ args }}
 
 # Signed .xpi for private use without a public listing (lands in dist/)
 [doc('Signed unlisted .xpi from AMO (keys decrypted from fnox)')]

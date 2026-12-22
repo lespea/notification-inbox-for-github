@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Guards for `just publish`: only versions that went through `just release` and CI get uploaded.
 #   check-publish.sh git     before building: clean tree, HEAD is the v<version> tag, the tag is on
-#                            GitHub (same object), and its GitHub Release exists (CI passed).
+#                            GitHub (same object), its GitHub Release exists (CI passed), and
+#                            CHANGELOG.md has its section (the AMO release notes).
 #   check-publish.sh assets  after `just zip`: the local extension and source zips have the same
 #                            contents as the ones CI attached to that release.
 set -euo pipefail
@@ -23,6 +24,7 @@ case "${1:-}" in
     [[ $remote == "$(git rev-parse "refs/tags/$tag")" ]] || die "tag $tag on GitHub differs from the local one"
     gh release view "$tag" --json tagName >/dev/null 2>&1 ||
       die "no GitHub Release for $tag yet (the release workflow creates it once CI passes)"
+    scripts/changelog-section.sh "$version" >/dev/null # its release notes on AMO
     echo "publish check: $tag is tagged, pushed and released on GitHub"
     ;;
   assets)

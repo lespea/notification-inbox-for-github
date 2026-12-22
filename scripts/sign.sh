@@ -20,5 +20,13 @@ sources=".output/notification-inbox-for-github-$(jq -r .version package.json)-so
 }
 
 args=(--source-dir .output/firefox-mv3 --artifacts-dir dist --channel "$channel" --upload-source-code "$sources")
-[[ $channel == listed ]] && args+=(--amo-metadata amo-metadata.json)
-exec pnpm exec web-ext sign "${args[@]}"
+if [[ $channel == listed ]]; then
+  # The listing metadata plus this version's CHANGELOG.md section as its release notes, which AMO
+  # shows and Firefox shows on update.
+  notes="$(scripts/changelog-section.sh --text)"
+  metadata="$(mktemp --suffix=.json)"
+  trap 'rm -f "$metadata"' EXIT
+  jq --arg notes "$notes" '.version.release_notes = {"en-US": $notes}' amo-metadata.json >"$metadata"
+  args+=(--amo-metadata "$metadata")
+fi
+pnpm exec web-ext sign "${args[@]}"
