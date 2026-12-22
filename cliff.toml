@@ -1,0 +1,45 @@
+# git-cliff: drafts CHANGELOG.md's new section from the Conventional Commits since the last tag.
+# `just release` runs it and opens the draft in $EDITOR. See AGENTS.md for the commit rules.
+#
+# Only feat, fix and perf reach the changelog (users read it on AMO and in Firefox's update
+# details). A commit can override its line with a `Changelog: <text>` trailer, or leave the
+# changelog with `Changelog: skip`.
+
+[changelog]
+header = ""
+# One version's section. The heading is `## X.Y.Z - YYYY-MM-DD` (no `v`), which is what
+# scripts/changelog-section.sh looks for.
+body = """
+{% if version %}\
+## {{ version | trim_start_matches(pat="v") }} - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else %}\
+## Unreleased
+{% endif %}\
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+
+{% for commit in commits -%}
+{% set note = commit.footers | filter(attribute="token", value="Changelog") | first -%}
+- {% if note %}{{ note.value | trim }}{% else %}{{ commit.message | split(pat="\n") | first | trim | upper_first }}{% endif %}
+{% endfor -%}
+{% endfor %}
+"""
+footer = ""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+split_commits = false
+protect_breaking_commits = false
+filter_commits = true
+tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+sort_commits = "oldest"
+# Group names carry an HTML comment so the groups sort New, Fixed, Faster (striptags removes it).
+commit_parsers = [
+  { footer = "^[Cc]hangelog: *skip$", skip = true },
+  { message = "^feat", group = "<!-- 0 -->New" },
+  { message = "^fix", group = "<!-- 1 -->Fixed" },
+  { message = "^perf", group = "<!-- 2 -->Faster" },
+  { message = ".*", skip = true },
+]

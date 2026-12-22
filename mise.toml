@@ -7,6 +7,8 @@ pnpm = "latest"
 # backend picks the musl build. Switch back to `just = "latest"` once aqua-registry is fixed.
 "github:casey/just" = "latest"
 jq = "latest"
+# CHANGELOG.md: `just release` drafts the new section from the Conventional Commits since the last tag
+git-cliff = "latest"
 # Formatters for what Biome does not cover: shell scripts, TOML. (The justfile uses `just --fmt`.)
 shfmt = "latest"
 taplo = "latest"
