@@ -1872,6 +1872,96 @@ if (fake) {
   await setFilter('');
 }
 
+// E on a repo with more rows than it shows: only the shown ones are marked done, and the next ones
+// take their place in the same card, which stays above a repo that is newer than they are.
+if (fake) {
+  await until(() => !$('.animate-spin') && !$('[data-saving]'));
+  await dismissUndo();
+  const template = fake.threads.find((t) => t.subject.type === 'Issue');
+  const add = (id, repo, at) => {
+    const t = {
+      ...structuredClone(template),
+      id,
+      unread: true,
+      done: false,
+      updated_at: new Date(at).toISOString(),
+      last_read_at: null,
+      url: `https://api.github.com/notifications/threads/${id}`,
+      subscription_url: `https://api.github.com/notifications/threads/${id}/subscription`,
+    };
+    t.subject.title = `Batch ${id}`;
+    t.repository.full_name = repo;
+    fake.threads.push(t);
+    return id;
+  };
+  // Newest first: three rows of acme/batches, then acme/between, then the other five of acme/batches.
+  const at = Date.now() + 30_000;
+  const batch = Array.from({ length: 8 }, (_, i) => add(String(9701 + i), 'acme/batches', at - (i < 3 ? i : 100 + i)));
+  const between = add('9711', 'acme/between', at - 50);
+  const input = $('input[type=search]');
+  const setFilter = async (value) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(50);
+  };
+  const toTop = async () => {
+    for (let i = rows().length; i > 0; i--) await press('k');
+  };
+  await refresh();
+  await setFilter('Batch');
+  const cards = () => $$('section[data-repo]').map((s) => s.dataset.repo);
+  const shown = () => $$('section[data-repo="acme/batches"] [data-row]').map((r) => r.dataset.row);
+  const same = (a, b) => a.join() === b.join();
+  const doneIds = () => batch.filter((id) => fake.threads.find((t) => t.id === id).done);
+  const focused = () => $('[data-focused]')?.dataset.row;
+  const inPlace = () => same(cards(), ['acme/batches', 'acme/between']);
+  step('(a repo with 8 threads shows 3, above another)', inPlace() && same(shown(), batch.slice(0, 3)));
+  await toTop();
+  await press('j'); // not the first row: the focus goes to the top of the next rows from anywhere
+  await press('E');
+  step('E: the next rows take the place of the shown ones', same(shown(), batch.slice(3, 6)), shown().join());
+  step('...in the same card, still above the newer repo', inPlace(), cards().join());
+  step('...with the first of them focused', focused() === batch[3], focused());
+  await until(() => !$('[data-saving]'));
+  step('...and only the shown ones were marked done', same(doneIds(), batch.slice(0, 3)), doneIds().join());
+
+  await until(() => !!$('[data-undo]'));
+  await press('u');
+  step(
+    'Undo: the first rows are back, and the focus is on a row that is shown',
+    (await until(() => same(shown(), batch.slice(0, 3)))) && focused() === batch[0],
+    `${shown().join()}; ${focused()}`,
+  );
+  await press('E');
+  await until(() => !$('[data-saving]'));
+  await refresh();
+  step(
+    'a refresh asked for sorts the repo by its newest thread again',
+    same(cards(), ['acme/between', 'acme/batches']) && same(shown(), batch.slice(3, 6)),
+    cards().join(),
+  );
+
+  // The button does the same, and leaves a focus elsewhere alone.
+  await toTop();
+  const button = () => $('section[data-repo="acme/batches"] header button[title*="done"]');
+  step('the button says how many it marks', button().title.startsWith('Mark the 3 shown here done'), button().title);
+  await click(button());
+  step(
+    'the Done button: the last two come up, the focus stays in the other repo',
+    same(shown(), batch.slice(6)) && focused() === between,
+    `${shown().join()}; ${focused()}`,
+  );
+  step('...and now it marks everything', button().title.startsWith('Mark everything'), button().title);
+  await click(button());
+  await until(() => !$('[data-saving]'));
+  step(
+    'the last rows: the repo is cleared, the other is untouched',
+    same(cards(), ['acme/between']) && doneIds().length === 8 && !fake.threads.find((t) => t.id === between).done,
+    cards().join(),
+  );
+  await setFilter('');
+}
+
 // A batch that comes into an empty list: its top row is focused, as on the first load, so the keys
 // work straight away. Last: it empties the inbox once more.
 if (fake) {

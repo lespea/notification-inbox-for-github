@@ -53,13 +53,14 @@
   }
 </script>
 
+<!-- The scroll margin keeps a row scrolled to clear of the sticky header and select-all bar. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <li
   data-row={n.id}
   data-unread={n.unread || undefined}
   data-selected={selected || undefined}
   data-focused={focused || undefined}
-  class="group/row cursor-pointer border-t border-line py-1.5 pr-2.5 pl-5 first:border-t-0 hover:bg-hover
+  class="group/row scroll-mt-[calc(var(--header-h,53px)+3.5rem)] cursor-pointer border-t border-line py-1.5 pr-2.5 pl-5 first:border-t-0 hover:bg-hover
     {selected ? 'bg-sel hover:bg-sel' : ''} {focused ? 'bg-hover shadow-[inset_3px_0_0_var(--gh-accent)]' : ''}"
   onclick={onRowClick}
   onauxclick={onRowAux}
