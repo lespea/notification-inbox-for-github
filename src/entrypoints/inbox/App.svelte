@@ -33,10 +33,21 @@
     else if (inbox.settings.historyEnabled) historyView.open();
   }
   // The select-all bar sticks just below the header, whose height depends on text size and wrapping.
+  // A ResizeObserver measures it, not bind:offsetHeight: that reads offsetHeight synchronously on
+  // mount, which in github.com/notifications (mounted while the page is still loading) forces a
+  // layout before GitHub's stylesheets are in, and Firefox warns about it. The observer reports in
+  // the normal rendering pass; until then the 53px default stands.
   let headerH = $state(53);
   $effect(() => {
     host().root.style.setProperty('--header-h', `${headerH}px`);
   });
+  function trackHeight(el: HTMLElement) {
+    const observer = new ResizeObserver(([entry]) => {
+      headerH = entry.borderBoxSize?.[0]?.blockSize ?? el.offsetHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }
   const focusedGroup = (fn: (repo: string) => unknown) => () => {
     const g = inbox.groupOf(inbox.focusId);
     if (g) fn(g.repo);
@@ -226,7 +237,7 @@
   const setShowRead = (showRead: Settings['showRead']) => setSettings({ showRead });
 </script>
 
-<header bind:offsetHeight={headerH} data-sticky class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-subtle px-5 py-2.5 max-md:px-3">
+<header {@attach trackHeight} data-sticky class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-subtle px-5 py-2.5 max-md:px-3">
   <div class="flex items-center gap-2">
     <img src={ICON} alt="" width="22" height="22" />
     <h1 class="text-base font-semibold">Notifications</h1>

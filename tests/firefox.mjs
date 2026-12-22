@@ -693,14 +693,15 @@ step('tailwind theme applied', s.bodyBg !== 'rgba(0, 0, 0, 0)', s.bodyBg);
 const layout = JSON.parse(
   await evaluate(`JSON.stringify({
     font: getComputedStyle(document.body).fontSize,
-    header: document.querySelector('body > div header, header').offsetHeight,
+    // Exact, not offsetHeight (rounded): the inbox measures the header's border box.
+    header: document.querySelector('body > div header, header').getBoundingClientRect().height,
     barTop: getComputedStyle(document.querySelector('.sticky.z-\\\\[9\\\\]') ?? document.body).top,
   })`),
 );
 step('larger base text', layout.font === '15px', layout.font);
 step(
   'select-all bar sticks right below the header',
-  layout.barTop === `${layout.header}px`,
+  Math.abs(Number.parseFloat(layout.barTop) - layout.header) < 0.01,
   `${layout.barTop} vs ${layout.header}px`,
 );
 console.log(`  screenshot: ${await screenshot('inbox')}`);
