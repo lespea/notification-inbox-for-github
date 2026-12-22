@@ -24,6 +24,29 @@ env:
 # requests to api.github.com.
 
 jobs:
+  commits:
+    name: Conventional Commit subjects
+    # Pull requests and pushes to main only: not when release.yml calls this for a tag.
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Through the environment, not interpolated into the script. A push that creates main has no
+      # "before" (all zeros); check only its head commit then.
+      - run: |
+          if [[ $EVENT == pull_request ]]; then range="$BASE..$HEAD"
+          elif [[ $BEFORE =~ ^0+$ ]]; then range="$AFTER^!"
+          else range="$BEFORE..$AFTER"; fi
+          scripts/check-commits.sh "$range"
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+
   lint-release:
     name: Lint, release checks, reproducible build
     runs-on: ubuntu-latest
