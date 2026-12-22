@@ -27,8 +27,8 @@ import type { RepoGroup, SubjectInfo, Thread } from './types';
 import { latestCommentUrl, subjectHtmlUrl, subjectNumber } from './urls';
 
 /**
- * The line above the list. `retry`: the list could not be loaded, so it offers to try again and
- * GitHub's own page meanwhile; it stays until a load works (or another account is in use).
+ * The line above the list. `retry`: the list, or part of it, could not be loaded, so it offers to
+ * try again and GitHub's own page meanwhile; it stays until a load works (or another account is in use).
  */
 export type Notice = { text: string; settingsLink?: string; after?: string; retry?: boolean };
 export type Toast = { id: number; msg: string; kind: 'info' | 'error' };
@@ -363,7 +363,10 @@ class Inbox {
     const started = Date.now();
     this.status = 'Loading…';
     try {
-      const { items, truncated, gone } = await fetchInbox(gh, this.settings, this.#kept());
+      const { items, truncated, gone, failed } = await fetchInbox(gh, this.settings, this.#kept(), (id) => {
+        const n = this.items[id];
+        return n && ($state.snapshot(n) as Thread);
+      });
       if (epoch !== this.#epoch) return false;
       if (gone.length) this.#forgetOpened(gone);
       const listsRead = !this.doneMode && this.settings.showRead;
@@ -410,9 +413,11 @@ class Inbox {
       }
       this.#focusTop();
       this.lastFetch = Date.now();
-      this.notice = truncated
-        ? { text: `Showing the first ${items.length} notifications (page limit reached).` }
-        : null;
+      this.notice = this.#partialNotice(
+        truncated ? items.length : 0,
+        // Not those marked done, or put back into the list, while this fetch was in flight.
+        failed.filter((id) => this.#isKept(id) && !this.#removing.has(id) && !(id in next)).length,
+      );
       this.status = `Updated ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
       this.#pushBadge();
       return true;
@@ -436,6 +441,14 @@ class Inbox {
       this.status = this.lastFetch ? "Couldn't refresh" : "Couldn't load";
       return false;
     }
+  }
+
+  /** The notice for a list that is not complete: cut short after `first`, or without `missing` kept threads. */
+  #partialNotice(first: number, missing: number): Notice | null {
+    const parts: string[] = [];
+    if (first) parts.push(`Showing the first ${first} notifications (page limit reached).`);
+    if (missing) parts.push(`Couldn't load ${missing} notification(s) you haven't marked done yet.`);
+    return parts.length ? { text: parts.join(' '), retry: missing > 0 } : null;
   }
 
   /** The notice for a list request that failed (other than with a 401). */

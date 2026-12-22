@@ -1295,6 +1295,64 @@ if (fake) {
   intercept = null;
 }
 
+// Done workflow: GitHub fails to answer for one thread that was opened and not marked done yet.
+if (fake && workflow === 'done') {
+  const idle = async () => {
+    await until(() => !$('.animate-spin'));
+    await wait(50);
+  };
+  const refresh = async () => {
+    await press('.');
+    await idle();
+  };
+  const notice = () => $('[data-notice]')?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+  const t = fake.threads.find((x) => x.id === rows()[0].dataset.row); // one that is not behind "show more"
+  t.unread = false;
+  await storage.set({ [`opened:${t.id}`]: Date.now() });
+  const row = () => $(`[data-row="${t.id}"]`);
+  await until(() => row()?.matches(':not([data-unread])')); // the page has heard of it
+  await refresh();
+  step('(an opened thread is listed)', !!row());
+  const before = rows().length;
+  let failAll = false;
+  intercept = async (method, url) => {
+    const path = url.replace('https://api.github.com', '');
+    if (method === 'GET' && (path === `/notifications/threads/${t.id}` || (failAll && path.includes('all=true')))) {
+      return new Response('{"message":"Bad Gateway"}', { status: 502 });
+    }
+  };
+  const { warn } = console; // each failed request is logged; expected here
+  console.warn = () => {};
+  await refresh();
+  step(
+    'a refresh that fails for one opened thread (502) keeps its row',
+    !!row() && rows().length === before && !notice(),
+  );
+
+  // Signing out and back in starts with an empty list, as a new inbox does.
+  const reopen = async () => {
+    await setCredentials({ token: '' });
+    await until(() => notice().startsWith('Not connected'));
+    await setCredentials({ token });
+    await until(() => rows().length);
+    await idle();
+  };
+  await reopen();
+  step('a new inbox lists it too, from the list of all notifications', !!row() && !notice(), notice());
+  failAll = true;
+  await reopen();
+  step(
+    '...and if that fails as well, says one is missing, and still remembers it',
+    !row() && notice().startsWith("Couldn't load 1 notification(s)") && `opened:${t.id}` in store,
+    notice(),
+  );
+  intercept = null;
+  console.warn = warn;
+  await click($$('[data-notice] button').find((b) => b.textContent.trim() === 'Try again'));
+  await idle();
+  step('Try again with GitHub answering: it is back, and the notice is gone', !!row() && !notice(), notice());
+}
+
 // Signed in with GitHub instead of a pasted token: an expiring access token that is renewed (with
 // a single-use refresh token) when it runs out, without the list starting over.
 if (fake) {
