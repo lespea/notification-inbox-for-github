@@ -223,5 +223,9 @@ just publish          # submit that version to AMO
 - `just publish` only runs on that tagged commit, once its Release exists, and requires its own zips
   to match the Release's, so what goes to AMO is what CI checked. It uploads the source zip and the
   listing text and reviewer notes from `amo-metadata.json`. The AMO keys never leave your machine.
+  Once AMO returns the signed `.xpi` (in `dist/`), it is attached to the GitHub Release as
+  `notification-inbox-for-github-X.Y.Z.xpi` and added to `SHA256SUMS`, after checking that it is the
+  Release's build plus Mozilla's signature. If publishing stops before that, put the signed file in
+  `dist/` and run `just attach-signed` (or `just attach-signed 0.4.0` for an older version).
 
 `just sign-unlisted` gets a signed `.xpi` in `dist/` for private use, without a public listing.

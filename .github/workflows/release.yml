@@ -2,7 +2,8 @@ name: Release
 
 # Pushed by `just release`. Reruns all of CI on the tagged commit, then creates the GitHub Release
 # with the extension zip, the AMO source zip and an unsigned .xpi. No secrets: publishing to AMO
-# stays local (`just publish`), which checks that this release exists and matches its own build.
+# stays local (`just publish`), which checks that this release exists and matches its own build,
+# then attaches the signed .xpi Mozilla returns.
 
 on:
   push:
@@ -48,4 +49,4 @@ jobs:
             --title "$GITHUB_REF_NAME" \
             --verify-tag \
             --generate-notes \
-            --notes "Install from https://addons.mozilla.org/firefox/addon/notification-inbox-for-github/ (a new version shows up there once Mozilla has approved it). The .xpi here is unsigned: it needs Firefox Developer Edition or Nightly with xpinstall.signatures.required = false. The sources zip is what AMO reviewers rebuild from; the build is reproducible."
+            --notes "Install from https://addons.mozilla.org/firefox/addon/notification-inbox-for-github/ (a new version shows up there once Mozilla has approved it). notification-inbox-for-github-$v.xpi, signed by Mozilla, is added here once AMO has signed it and installs in any Firefox; the -unsigned.xpi needs Firefox Developer Edition or Nightly with xpinstall.signatures.required = false. The sources zip is what AMO reviewers rebuild from; the build is reproducible."

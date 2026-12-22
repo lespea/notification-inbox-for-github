@@ -97,11 +97,20 @@ watch-release tag="":
 # zip AMO requires. Only for a commit tagged by `just release` whose GitHub Release exists (CI
 # passed), and only if the local zips match that release's. The AMO API keys
 # (https://addons.mozilla.org/developers/addon/api/key/) are decrypted from fnox.toml
-# (API_JWT_ISSUER / API_JWT_SECRET) only for the signing step.
-[doc('Submit the tagged release to AMO (checks it; keys decrypted from fnox)')]
+# (API_JWT_ISSUER / API_JWT_SECRET) only for the signing step. The signed .xpi AMO returns is then
+# attached to the GitHub Release (see attach-signed).
+[doc('Submit the tagged release to AMO, then attach the signed .xpi to its GitHub Release')]
 publish: publish-check-git zip
     mise exec -- scripts/check-publish.sh assets
     {{ fnox }} exec --only 'API_JWT_*' -- mise exec -- scripts/sign.sh listed
+    mise exec -- scripts/attach-signed.sh
+
+# Attach dist/'s AMO-signed .xpi to its GitHub Release (and SHA256SUMS), after checking it is that
+# release's build plus Mozilla's signature. `just publish` does this; rerun it for an older version
+# or if publishing stopped before AMO returned the signed file.
+[doc('Attach the signed .xpi in dist/ to its GitHub Release (default: current version)')]
+attach-signed version="":
+    mise exec -- scripts/attach-signed.sh {{ version }}
 
 [private]
 publish-check-git:
