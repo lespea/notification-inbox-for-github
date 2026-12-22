@@ -72,6 +72,7 @@
   --color-subtle: var(--gh-bg-sub);
   --color-hover: var(--gh-bg-hover);
   --color-sel: var(--gh-bg-sel);
+  --color-focus: color-mix(in srgb, var(--gh-accent) 12%, var(--gh-bg));
   --color-fg: var(--gh-fg);
   --color-muted: var(--gh-fg-muted);
   --color-line: var(--gh-border);
@@ -139,6 +140,11 @@
   }
   .pill {
     @apply inline-block min-w-5 rounded-full bg-line px-1.5 text-center text-xs leading-5 font-semibold text-fg;
+  }
+  /* The row the keys act on: framed, with a thick edge, so it can't be taken for a hovered or a
+     selected (ticked) one, which only have a background. */
+  .row-focused {
+    @apply bg-focus shadow-[inset_6px_0_0_var(--gh-accent),inset_0_0_0_2px_var(--gh-accent)];
   }
   .field {
     @apply rounded-md border border-line bg-canvas px-2.5 py-1.5 text-fg focus:outline-2 focus:outline-accent;

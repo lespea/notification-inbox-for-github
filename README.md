@@ -30,6 +30,9 @@ A replacement for `github.com/notifications`, built on the GitHub API. Desktop F
   mode "Mark repo read" and "Mark all read". A selection only counts the rows the filters show.
 - **Opening**: click anywhere on a row. Ctrl/⌘-click or middle-click opens it in a background tab,
   and the settings can make that the default.
+- **Your place is kept**: a refresh leaves the highlighted row where it is and lists what is new
+  below it; Refresh (`.`) sorts by date again. Keys that clear the highlighted row or its repo do
+  nothing while that row is off screen: they scroll to it first.
 - **Filters**: chips for reason and type, and a text filter (title, repo, `#123`).
 - **Keyboard**: `?` lists everything. `j`/`k` move (`J`/`K` by repo), `Enter` opens as a click does,
   `Shift+Enter` in front, `o` in a background tab, `e`/`E`/`A` done, `r`/`R` read, `m` unsubscribe,

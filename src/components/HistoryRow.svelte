@@ -50,7 +50,7 @@
   data-disposition={disposition}
   data-focused={focused || undefined}
   class="flex items-center gap-2.5 border-t border-line py-1.5 pr-2.5 pl-3.5 first:border-t-0 hover:bg-hover max-md:flex-wrap
-    {focused ? 'bg-hover shadow-[inset_3px_0_0_var(--gh-accent)]' : ''}"
+    {focused ? 'row-focused' : ''}"
 >
   <TypeIcon type={rec.type} state={rec.state} />
   <div class="min-w-0 flex-1">

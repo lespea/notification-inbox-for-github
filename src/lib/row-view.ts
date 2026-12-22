@@ -1,0 +1,52 @@
+// Where an inbox row is on the screen. The keys act on the focused row, so whether it can be seen
+// matters: a key that clears it must not reach one that was scrolled away, and a refresh must not
+// move it from where you are looking.
+import { tick } from 'svelte';
+import { host } from './host';
+
+function rowEl(id: string): HTMLElement | null {
+  return host().root.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`);
+}
+
+/** The row's box without the peek, which opens below it inside the same <li>. */
+function rowBox(el: HTMLElement): DOMRect {
+  return (el.firstElementChild ?? el).getBoundingClientRect();
+}
+
+/** At least half of the row is in the window and not under the header or the select-all bar. */
+function onScreen(el: HTMLElement): boolean {
+  const { top, bottom } = rowBox(el);
+  const middle = (top + bottom) / 2;
+  const bars = [...host().root.querySelectorAll('[data-sticky]')].map((b) => b.getBoundingClientRect().bottom);
+  return middle >= Math.max(0, ...bars) && middle <= window.innerHeight;
+}
+
+export function rowOnScreen(id: string): boolean {
+  const el = rowEl(id);
+  return el !== null && onScreen(el);
+}
+
+/** Scroll the row into view once what changed is drawn. `block`: 'nearest' doesn't move one in view. */
+export function scrollToRow(id: string, block: 'nearest' | 'center' = 'nearest') {
+  tick().then(() => rowEl(id)?.scrollIntoView({ block }));
+}
+
+/**
+ * Call before the list changes: once the change is drawn, the row is where it was on the screen,
+ * whatever came or went above it. At the very top of the page nothing is scrolled away (a notice
+ * that comes up there has to be seen) unless the row would be out of view. A row that was out of
+ * view already, because you scrolled away from it, is left alone.
+ */
+export function keepRowInPlace(id: string) {
+  const before = rowEl(id);
+  if (!before || !onScreen(before)) return;
+  const { top } = rowBox(before);
+  const atTop = window.scrollY <= 0;
+  tick().then(() => {
+    const after = rowEl(id);
+    if (!after) return;
+    const moved = rowBox(after).top - top;
+    if (!atTop && Math.abs(moved) >= 1) window.scrollBy({ top: moved, behavior: 'instant' });
+    if (!onScreen(after)) after.scrollIntoView({ block: 'nearest' });
+  });
+}

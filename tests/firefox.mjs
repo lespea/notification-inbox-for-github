@@ -1292,6 +1292,136 @@ if (netFake) {
   );
 }
 
+// ---------------------------------------------------------------- the focused row keeps its place
+
+// A list several screens long, refreshed as when you come back to the tab: what is new must not
+// move the focused row, and the keys that clear it or its repo need it on the screen.
+if (netFake) {
+  const template = netFake.threads.find((t) => t.subject.type === 'Issue');
+  const mine = [];
+  const MIN = 60_000;
+  /** `count` unread threads in `repo`, the newest `ago` ms old and the others a second apart. */
+  const arrive = (repo, count, ago) => {
+    const added = Array.from({ length: count }, (_, i) => {
+      const id = String(8001 + mine.length + i);
+      const url = `https://api.github.com/notifications/threads/${id}`;
+      const t = {
+        ...structuredClone(template),
+        id,
+        unread: true,
+        done: false,
+        updated_at: new Date(Date.now() - ago - i * 1000).toISOString(),
+        last_read_at: null,
+        url,
+        subscription_url: `${url}/subscription`,
+      };
+      t.subject.title = `${repo} ${i}`;
+      Object.assign(t.repository, {
+        name: repo,
+        full_name: `place/${repo}`,
+        html_url: `https://github.com/place/${repo}`,
+      });
+      return t;
+    });
+    netFake.threads.push(...added);
+    mine.push(...added);
+    return added.map((t) => t.id);
+  };
+  const byId = (id) => netFake.threads.find((t) => t.id === id);
+  /** Hidden while the background says that the list changed: the automatic refresh, not the `.` one. */
+  const autoRefresh = async (arrived) => {
+    await evaluate(
+      `(Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }), true)`,
+    );
+    await evaluate(`browser.runtime.sendMessage({ type: 'poll' }).then(() => true)`);
+    const listed = await until(rowSel(arrived), 10_000);
+    await evaluate(`(delete document.visibilityState, true)`);
+    await wait(200);
+    return listed;
+  };
+  const place = async () =>
+    JSON.parse(
+      await evaluate(`JSON.stringify((() => {
+        const row = document.querySelector('[data-row][data-focused]');
+        const box = row.getBoundingClientRect();
+        return {
+          id: row.dataset.row, top: Math.round(box.top), scroll: Math.round(scrollY),
+          inView: box.top > 0 && box.bottom < innerHeight,
+          repos: [...document.querySelectorAll('section[data-repo]')].map((s) => s.dataset.repo),
+          active: [...document.querySelectorAll('[data-active]')].map((s) => s.dataset.repo).join(),
+        };
+      })())`),
+    );
+  const toast = (text) =>
+    until(`[...document.querySelectorAll('[aria-live] > div')].some((t) => t.textContent.includes('${text}'))`, 3000);
+
+  const [first] = arrive('first', 5, 0);
+  const second = arrive('second', 5, MIN);
+  for (const [i, repo] of ['third', 'fourth', 'fifth', 'sixth'].entries()) arrive(repo, 5, (i + 2) * MIN);
+  await goExt('inbox.html');
+  await until(rowSel(first), 15_000);
+  await until(`!document.querySelector('.animate-spin')`, 10_000);
+
+  // On the top row, at the top of the page.
+  let was = await place();
+  step('(on the top row, in the first repo)', was.id === first && was.active === 'place/first' && was.scroll === 0);
+  const [newRepo] = arrive('arrived', 5, -MIN);
+  const [sameRepo] = arrive('first', 1, -MIN);
+  step('(new threads come in on their own)', (await autoRefresh(newRepo)) && (await evaluate(rowSel(sameRepo))));
+  let now = await place();
+  step(
+    'the row you are on stays on top, and what is new comes in below it',
+    now.id === first && now.top === was.top && now.repos.slice(0, 2).join() === 'place/first,place/arrived',
+    `${was.top} -> ${now.top}, ${now.repos.slice(0, 3).join()}`,
+  );
+  console.log(`  screenshot: ${await screenshot('focus')}`);
+
+  // Further down, with more coming in above: on the same spot of the screen.
+  await key('J');
+  await key('J');
+  await key('j');
+  await evaluate(`(document.querySelector('[data-focused]').scrollIntoView({ block: 'center' }), true)`);
+  was = await place();
+  step('(on the second row of a repo further down, the page scrolled)', was.id === second[1] && was.scroll > 0);
+  for (const id of mine.filter((t) => t.repository.full_name === 'place/first').map((t) => t.id)) byId(id).done = true;
+  await autoRefresh(arrive('later', 5, -2 * MIN)[0]);
+  now = await place();
+  step(
+    'rows gone from above it: it stays on the same spot of the screen',
+    now.id === was.id && Math.abs(now.top - was.top) <= 1 && !now.repos.includes('place/first'),
+    `${was.top} -> ${now.top}`,
+  );
+
+  // Scrolled away from it.
+  const done = () => mine.filter((t) => t.done).length;
+  const before = done();
+  await evaluate(`(scrollTo(0, document.body.scrollHeight), true)`);
+  await wait(100);
+  step('(scrolled away from the row)', !(await place()).inView);
+  await key('E');
+  step(
+    'E with the row off screen marks nothing, says so and shows the row',
+    (await toast('Nothing changed')) && done() === before && (await place()).inView && (await place()).id === was.id,
+  );
+  await evaluate(`(scrollTo(0, document.body.scrollHeight), true)`);
+  await wait(100);
+  await key('e');
+  await wait(200);
+  step('...nor does e', done() === before && (await place()).inView);
+  await key('e');
+  step('pressed again, it does', await until(`!document.querySelector('[data-row="${was.id}"]')`, 3000));
+  await key('E');
+  await until(`!document.querySelector('[data-saving]')`, 5000);
+  now = await place();
+  step(
+    'E clears that repo only, and the next one is focused, on the screen',
+    second.every((id) => byId(id).done) && done() === before + 5 && now.active === 'place/later' && now.inView,
+    now.active,
+  );
+
+  for (const t of mine) netFake.threads.splice(netFake.threads.indexOf(t), 1);
+}
+
 // ---------------------------------------------------------------- Sign in with GitHub (fixtures)
 
 // The OAuth device flow from the settings page, against the fake's login URLs, then the inbox on

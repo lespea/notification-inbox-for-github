@@ -67,5 +67,8 @@
     </tbody>
   </table>
   <p class="mt-2 text-xs text-muted">Capital letters mean Shift: Caps Lock doesn't change what a key does.</p>
+  <p class="mt-1 text-xs text-muted">
+    With the highlighted row off screen, the keys that clear it or its repo scroll to it instead: press again to go ahead.
+  </p>
   <form method="dialog" class="mt-4"><button type="submit" class="btn">Close</button></form>
 </dialog>
