@@ -142,9 +142,15 @@ e2e *args: build
 
 # ---------------------------------------------------------------- CI (no token, no real GitHub)
 
-# Everything CI runs, locally: lint, release checks, and the tests against the fake GitHub
+# Everything CI runs, locally: lint, release checks, and the tests against the fake GitHub. The
+# checks run first and in order (`wxt zip` rebuilds the output the tests load), then every test
+# at once.
 [doc('Run what CI runs: lint, zip + secret check, reproducible rebuild, fixture tests')]
-ci: zip reproducible unit smoke-fixtures e2e-fixtures
+ci: zip reproducible tests
+
+[doc('Every fixture test at once: unit, smoke and Firefox')]
+[parallel]
+tests: unit smoke-fixtures e2e-fixtures
 
 [doc('Rebuild from the AMO source zip in a clean dir and require identical output')]
 reproducible: zip
@@ -154,15 +160,21 @@ reproducible: zip
 unit:
     {{ pnpm }} exec node --test tests/unit.mjs tests/inbox.unit.mjs tests/relay.unit.mjs tests/history.unit.mjs tests/credentials.unit.mjs
 
-[doc('Fast headless-DOM tests against the fake GitHub (every workflow and scenario)')]
-smoke-fixtures: build
-    {{ pnpm }} exec node tests/smoke.mjs --fixtures
-    {{ pnpm }} exec node tests/smoke.mjs --fixtures --read
-    {{ pnpm }} exec node tests/smoke.mjs --fixtures --show-read
-    {{ pnpm }} exec node tests/smoke.mjs --fixtures=no-discussions
-    {{ pnpm }} exec node tests/smoke.mjs --fixtures=no-discussions --read
+# Each variant is a recipe of its own so that [parallel] can run them side by side. Their output
+# interleaves, so every line carries the variant's name; pipefail keeps a failure a failure.
+[doc('Fast headless-DOM tests against the fake GitHub (every workflow and scenario, in parallel)')]
+[parallel]
+smoke-fixtures: (smoke-fixture "--fixtures") (smoke-fixture "--fixtures --read") (smoke-fixture "--fixtures --show-read") (smoke-fixture "--fixtures=no-discussions") (smoke-fixture "--fixtures=no-discussions --read")
 
-[doc('Real headless Firefox tests against the fake GitHub, light and dark ($FIREFOX picks the build)')]
-e2e-fixtures: build
-    FIREFOX="${FIREFOX:-firefox-developer-edition}" {{ pnpm }} exec node tests/firefox.mjs --fixtures
-    FIREFOX="${FIREFOX:-firefox-developer-edition}" {{ pnpm }} exec node tests/firefox.mjs --fixtures=no-discussions --read --dark
+[private]
+smoke-fixture args: build
+    {{ pnpm }} exec node tests/smoke.mjs {{ args }} 2>&1 | sed -u 's/^/[smoke {{ args }}] /'
+
+[doc('Real headless Firefox tests against the fake GitHub, light and dark, in parallel ($FIREFOX picks the build)')]
+[parallel]
+e2e-fixtures: (e2e-fixture "--fixtures") (e2e-fixture "--fixtures=no-discussions --read --dark")
+
+[private]
+e2e-fixture args: build
+    FIREFOX="${FIREFOX:-firefox-developer-edition}" {{ pnpm }} exec node tests/firefox.mjs {{ args }} 2>&1 | \
+        sed -u 's/^/[e2e {{ args }}] /'
