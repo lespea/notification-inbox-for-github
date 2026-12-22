@@ -68,7 +68,9 @@
         <Read class="size-4" /><span class="max-md:hidden">Mark repo read</span>
       </button>
     {/if}
-    <button type="button" class="btn btn-sm" title="Mark everything in this repo done (E)" onclick={() => inbox.markGroupDone(g.repo)}>
+    <button type="button" class="btn btn-sm" title={!collapsed && hidden > 0
+        ? `Mark the ${shown.length} shown here done, then show the next ones (E)`
+        : 'Mark everything in this repo done (E)'} onclick={() => inbox.markGroupDone(g.repo)}>
       <Check class="size-4" /><span class="max-md:hidden">Done</span>
     </button>
   </header>

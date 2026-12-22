@@ -34,7 +34,7 @@
     [['r'], 'Mark read (selection or focused)'],
     [['R'], 'Mark whole repo read'],
     [['e'], 'Done (selection or focused)'],
-    [['E'], 'Done for whole repo'],
+    [['E'], 'Done for the rows the repo shows; its next ones then come up'],
     [['A'], `Done for everything listed (all that matches the filters; asks first above ${ASK_ALL_DONE_OVER})`],
     [['m'], 'Unsubscribe + done'],
     [['u'], 'Undo the Done / Unsubscribe actions its toast lists'],

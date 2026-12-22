@@ -25,9 +25,9 @@ A replacement for `github.com/notifications`, built on the GitHub API. Desktop F
   an open pull request's size (`+120 −8`). Unread rows link to the latest comment.
 - **Peek** (`p`, or the eye on a row): the latest comment or review, labels, and an open pull
   request's checks, review decision and size, without leaving the inbox. It follows the focused row.
-- **Bulk actions**: Done for a selection, a repo, or everything listed (`A`; asks first above 25
-  threads), and in Mark-read mode "Mark repo read" and "Mark all read". A selection only counts the
-  rows the filters show.
+- **Bulk actions**: Done for a selection, a repo's shown rows (`E`; the rows behind "show N more"
+  then take their place), or everything listed (`A`; asks first above 25 threads), and in Mark-read
+  mode "Mark repo read" and "Mark all read". A selection only counts the rows the filters show.
 - **Opening**: click anywhere on a row. Ctrl/⌘-click or middle-click opens it in a background tab,
   and the settings can make that the default.
 - **Filters**: chips for reason and type, and a text filter (title, repo, `#123`).

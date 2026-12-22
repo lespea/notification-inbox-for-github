@@ -1,6 +1,6 @@
 // All inbox state and actions. Components read from and call into the `inbox` singleton.
 import { tick } from 'svelte';
-import { SvelteSet } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { browser } from 'wxt/browser';
 import { ApiError, type GitHub, pollDue, runPool } from './api';
 import type { AccountSummary } from './auth';
@@ -96,6 +96,12 @@ class Inbox {
   selected = new SvelteSet<string>();
   collapsed = new SvelteSet<string>();
   expanded = new SvelteSet<string>();
+  /**
+   * Repo -> the newest timestamp it had when its shown rows were marked done with more behind them.
+   * It is sorted by that, so the card stays where it is while its next rows come up instead of
+   * moving down to where their older dates belong. Until a full refresh, or the repo is cleared.
+   */
+  #heldPlace = new SvelteMap<string, string>();
   reasons = new SvelteSet<string>();
   types = new SvelteSet<string>();
   filterText = $state('');
@@ -203,7 +209,11 @@ class Inbox {
         unread: items.filter((n) => n.unread).length,
       };
     });
-    return out.sort((a, b) => b.newest.localeCompare(a.newest));
+    const place = (g: RepoGroup) => {
+      const held = this.#heldPlace.get(g.repo);
+      return held && held > g.newest ? held : g.newest; // ISO strings sort chronologically
+    };
+    return out.sort((a, b) => place(b).localeCompare(place(a)));
   }
 
   shown(g: RepoGroup): Thread[] {
@@ -403,6 +413,7 @@ class Inbox {
       const prevFocus = this.focusId;
       const prevIdx = prevFocus ? this.nav.indexOf(prevFocus) : -1;
       this.truncated = truncated;
+      if (full) this.#heldPlace.clear();
       this.items = next;
       for (const id of this.selected) if (!(id in next)) this.selected.delete(id);
       if (prevFocus && !(prevFocus in next)) {
@@ -555,6 +566,16 @@ class Inbox {
    */
   #focusTop() {
     if (!this.focusId && this.nav.length) this.setFocus(this.nav[0], false);
+  }
+
+  /**
+   * Rows put back can push the focused one behind "show more", where the keys would act on a row
+   * that isn't shown: focus the top row of its repo instead.
+   */
+  #focusShown() {
+    const g = this.groupOf(this.focusId);
+    const shown = g ? this.shown(g) : [];
+    if (shown.length && !shown.some((n) => n.id === this.focusId)) this.setFocus(shown[0].id);
   }
 
   moveFocus(delta: number) {
@@ -786,6 +807,7 @@ class Inbox {
     if (failed.length) {
       // Not into another account's list, and not over a row that was put back meanwhile.
       if (gh === this.#gh) for (const n of standing) if (failedIds.has(n.id)) this.items[n.id] = n;
+      this.#focusShown();
       this.#pushBadge();
       this.toast(`Couldn't ${verb} ${failed.length} notification(s)`, 'error');
     }
@@ -822,9 +844,26 @@ class Inbox {
     return this.markDone(ids);
   }
 
+  /**
+   * Done for the rows a repo shows. Those behind "show more" are left alone and come up next, in the
+   * same place and with the focus on the first of them, so the repo can be cleared a batch at a time.
+   * A collapsed repo shows no rows to choose from: all of it is marked.
+   */
   markGroupDone(repo: string) {
     const g = this.groups.find((x) => x.repo === repo);
-    if (g) return this.markDone(g.items.map((n) => n.id));
+    if (!g || !this.#gh) return;
+    const ids = (this.collapsed.has(repo) ? g.items : this.shown(g)).map((n) => n.id);
+    if (ids.length === g.items.length) {
+      this.#heldPlace.delete(repo);
+      return this.markDone(ids);
+    }
+    const held = this.#heldPlace.get(repo);
+    if (!held || held < g.newest) this.#heldPlace.set(repo, g.newest);
+    const hadFocus = this.groupOf(this.focusId)?.repo === repo;
+    const sent = this.markDone(ids); // the rows are gone from the list once this returns
+    const next = this.groups.find((x) => x.repo === repo);
+    if (hadFocus && next) this.setFocus(this.shown(next)[0].id);
+    return sent;
   }
 
   async unsubscribe(ids: string[]) {
@@ -918,6 +957,7 @@ class Inbox {
     // GitHub marked them read along with done.
     for (const n of threads) if (!(n.id in this.items)) this.items[n.id] = { ...n, unread: false };
     this.#focusTop();
+    this.#focusShown();
     this.#pushBadge();
     let failedSub: Thread[] = [];
     if (resubscribe.length) {
