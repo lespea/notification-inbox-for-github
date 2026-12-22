@@ -1,6 +1,6 @@
 {
   "name": "notification-inbox-for-github",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "private": true,
   "description": "Firefox extension: fast, repo-grouped GitHub notifications inbox",
   "repository": {
