@@ -57,7 +57,7 @@
   {:else if !peek}
     Nothing to preview for this notification.
   {:else}
-    {@const latest = peek.latest}
+    {const latest = $derived(peek.latest)}
     {#if latest}
       <div data-peek-latest>
         <span class="font-semibold text-fg">{latest.actor ?? 'ghost'}</span>
@@ -74,7 +74,7 @@
     {#if peek.checks || peek.review || peek.diff || peek.comments || peek.labels.length}
       <div data-peek-facts class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
         {#if peek.checks}
-          {@const [text, color] = CHECKS[peek.checks]}
+          {const [text, color] = $derived(CHECKS[peek.checks])}
           <span data-peek-checks class="inline-flex items-center gap-1 {color}">
             {#if peek.checks === 'passing'}<Check class="size-3.5" />{:else if peek.checks === 'failing'}<X
                 class="size-3.5"
@@ -82,7 +82,7 @@
           </span>
         {/if}
         {#if peek.review}
-          {@const [text, color] = REVIEWS[peek.review]}
+          {const [text, color] = $derived(REVIEWS[peek.review])}
           <span data-peek-review class={color}>{text}</span>
         {/if}
         {#if peek.diff}
