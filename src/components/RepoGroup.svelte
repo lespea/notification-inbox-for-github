@@ -13,6 +13,8 @@
   const shown = $derived(inbox.shown(g));
   const hidden = $derived(g.items.length - shown.length);
   const nSel = $derived(g.items.filter((n) => inbox.selected.has(n.id)).length);
+  /** The focused row is one of those shown here: this is the repo that E and R act on. */
+  const active = $derived(shown.some((n) => n.id === inbox.focusId));
   // API data: only a github.com link and an image from GitHub's avatar host are rendered.
   const avatar = $derived(avatarUrl(g.repository.owner?.avatar_url, 40));
   const repoLink = $derived(repoUrl(g.repository));
@@ -27,7 +29,11 @@
   );
 </script>
 
-<section class="mb-3.5 overflow-hidden rounded-lg border border-line" data-repo={g.repo}>
+<section
+  class="mb-3.5 overflow-hidden rounded-lg border {active ? 'border-accent' : 'border-line'}"
+  data-repo={g.repo}
+  data-active={active || undefined}
+>
   <header class="flex items-center gap-2 bg-subtle px-2.5 py-1.5 {collapsed ? '' : 'border-b border-line'}">
     <button
       type="button"

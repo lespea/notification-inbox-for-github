@@ -42,6 +42,17 @@
     if (g) fn(g.repo);
   };
 
+  /**
+   * For the keys that clear the focused row or its repo: only when that row can be seen. A
+   * selection is made on purpose and counted in the bar above the list, so what acts on one
+   * (`orSelection`) works wherever its rows are.
+   */
+  const ifInView =
+    (fn: () => unknown, orSelection = false) =>
+    () => {
+      if ((orSelection && inbox.selection.length) || inbox.focusInView()) fn();
+    };
+
   async function allDone() {
     // The threads counted in the question are the ones marked, whatever a refresh meanwhile lists.
     const ids = [...inbox.visibleIds];
@@ -79,16 +90,18 @@
       if (inbox.doneMode) return;
       if (inbox.selection.length) {
         inbox.markSelectionRead();
-      } else {
+      } else if (inbox.focusInView()) {
         inbox.markRead(inbox.targets());
         inbox.moveFocus(1);
       }
     },
-    R: focusedGroup((r) => !inbox.doneMode && inbox.markGroupRead(r)),
-    e: () => inbox.markDone(inbox.targets()),
-    E: focusedGroup((r) => inbox.markGroupDone(r)),
+    R: () => {
+      if (!inbox.doneMode && inbox.focusInView()) focusedGroup((r) => inbox.markGroupRead(r))();
+    },
+    e: ifInView(() => inbox.markDone(inbox.targets()), true),
+    E: ifInView(focusedGroup((r) => inbox.markGroupDone(r))),
     A: allDone,
-    m: () => inbox.unsubscribe(inbox.targets()),
+    m: ifInView(() => inbox.unsubscribe(inbox.targets()), true),
     u: () => inbox.undo(),
     p: () => inbox.togglePeek(),
     z: focusedGroup((r) => inbox.toggleCollapse(r)),
@@ -213,7 +226,7 @@
   const setShowRead = (showRead: Settings['showRead']) => setSettings({ showRead });
 </script>
 
-<header bind:offsetHeight={headerH} class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-subtle px-5 py-2.5 max-md:px-3">
+<header bind:offsetHeight={headerH} data-sticky class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-line bg-subtle px-5 py-2.5 max-md:px-3">
   <div class="flex items-center gap-2">
     <img src={ICON} alt="" width="22" height="22" />
     <h1 class="text-base font-semibold">Notifications</h1>

@@ -1,5 +1,4 @@
 // All inbox state and actions. Components read from and call into the `inbox` singleton.
-import { tick } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { browser } from 'wxt/browser';
 import { ApiError, type GitHub, pollDue, runPool } from './api';
@@ -9,6 +8,7 @@ import { fetchInbox } from './fetch-inbox';
 import { host } from './host';
 import { accountInUse, apiAccess, githubFor, openTab, recorder } from './inbox-api';
 import { fetchPeek, type Peek } from './peek';
+import { keepRowInPlace, rowOnScreen, scrollToRow } from './row-view';
 import {
   addOpened,
   addRestored,
@@ -102,6 +102,13 @@ class Inbox {
    * moving down to where their older dates belong. Until a full refresh, or the repo is cleared.
    */
   #heldPlace = new SvelteMap<string, string>();
+  /**
+   * What an automatic refresh found at and above the focused row: the repos down to its own, and
+   * its repo's threads down to it. They stay first, in this order, so whatever is new comes in
+   * below the row you are on instead of pushing it down. Set again by each automatic refresh; a
+   * full one sorts everything by date again.
+   */
+  #leading = $state.raw<{ repos: string[]; ids: string[] }>({ repos: [], ids: [] });
   reasons = new SvelteSet<string>();
   types = new SvelteSet<string>();
   filterText = $state('');
@@ -164,7 +171,7 @@ class Inbox {
   doneMode = $derived(this.settings.workflow === 'done');
   /** Header/title count: everything not done (done workflow) or unread (read workflow). */
   count = $derived(this.doneMode ? this.all.length : this.unreadCount);
-  groups = $derived.by(() => this.#buildGroups());
+  groups = $derived(this.#buildGroups(this.all.filter((n) => this.#matches(n))));
   /** Visible row ids in display order (keyboard navigation). */
   nav = $derived(this.groups.flatMap((g) => this.shown(g).map((n) => n.id)));
   /** Every id matching the filters, including collapsed / beyond-cap rows. */
@@ -190,10 +197,17 @@ class Inbox {
     return true;
   }
 
-  #buildGroups(): RepoGroup[] {
+  /** `list` with the items that `leading` names (by `key`) first, in its order; the rest stay in theirs. */
+  #leadingFirst<T>(list: T[], leading: string[], key: (item: T) => string): T[] {
+    if (!leading.length) return list;
+    const rank = new Map(leading.map((k, i) => [k, i]));
+    const of = (item: T) => rank.get(key(item)) ?? leading.length;
+    return list.sort((a, b) => of(a) - of(b));
+  }
+
+  #buildGroups(threads: Thread[]): RepoGroup[] {
     const map = new Map<string, Thread[]>();
-    for (const n of this.all) {
-      if (!this.#matches(n)) continue;
+    for (const n of threads) {
       const k = n.repository.full_name;
       const list = map.get(k);
       if (list) list.push(n);
@@ -201,11 +215,12 @@ class Inbox {
     }
     const out = [...map].map(([repo, items]) => {
       items.sort(byNewest);
+      const { repository, updated_at: newest } = items[0];
       return {
         repo,
-        items,
-        repository: items[0].repository,
-        newest: items[0].updated_at,
+        items: this.#leadingFirst(items, this.#leading.ids, (n) => n.id),
+        repository,
+        newest,
         unread: items.filter((n) => n.unread).length,
       };
     });
@@ -213,7 +228,19 @@ class Inbox {
       const held = this.#heldPlace.get(g.repo);
       return held && held > g.newest ? held : g.newest; // ISO strings sort chronologically
     };
-    return out.sort((a, b) => place(b).localeCompare(place(a)));
+    out.sort((a, b) => place(b).localeCompare(place(a)));
+    return this.#leadingFirst(out, this.#leading.repos, (g) => g.repo);
+  }
+
+  /** Keep the thread, its repo and everything above them where they are in the list (see #leading). */
+  #holdPlace(id: string) {
+    const n = this.items[id];
+    if (!n) return;
+    // Every thread, not only those the filters show: the order has to hold when they are cleared.
+    const groups = this.#buildGroups(this.all);
+    const at = groups.findIndex((g) => g.repo === n.repository.full_name);
+    const ids = groups[at].items.map((x) => x.id);
+    this.#leading = { repos: groups.slice(0, at + 1).map((g) => g.repo), ids: ids.slice(0, ids.indexOf(id) + 1) };
   }
 
   shown(g: RepoGroup): Thread[] {
@@ -336,7 +363,8 @@ class Inbox {
 
   /**
    * full=true replaces the list with what the server says. full=false (auto-refresh) adds and
-   * updates items but keeps rows you marked read in place, so the list doesn't jump under you.
+   * updates items but keeps rows you marked read in place, and the focused row where it is with
+   * new threads below it (see #leading), so the list doesn't jump under you.
    *
    * One fetch runs at a time. Loads asked for meanwhile collapse into a single follow-up (full if
    * any of them was), so a settings change during a load is always followed by a load under the
@@ -413,16 +441,20 @@ class Inbox {
       }
 
       recorder.seen(Object.values(next), (n) => this.infoFor(n));
-      const prevFocus = this.focusId;
-      const prevIdx = prevFocus ? this.nav.indexOf(prevFocus) : -1;
+      // The focused row, or the one that takes over if it is gone: picked in the order on screen
+      // now, not the refreshed one, where the same position may be a row of another repo.
+      const focus = this.#focusAfterRemoving(Object.keys(this.items).filter((id) => !(id in next)));
+      if (focus) keepRowInPlace(focus);
       this.truncated = truncated;
-      if (full) this.#heldPlace.clear();
+      if (full) {
+        this.#heldPlace.clear();
+        this.#leading = { repos: [], ids: [] };
+      } else if (focus) this.#holdPlace(focus);
       this.items = next;
       for (const id of this.selected) if (!(id in next)) this.selected.delete(id);
-      if (prevFocus && !(prevFocus in next)) {
-        this.focusId = prevIdx >= 0 ? (this.nav[Math.min(prevIdx, this.nav.length - 1)] ?? null) : null;
-      }
+      this.focusId = focus && focus in next ? focus : null;
       this.#focusTop();
+      this.#focusShown(); // sorted by date again, it may be behind "show more"
       this.lastFetch = Date.now();
       this.notice = this.#partialNotice(
         truncated ? items.length : 0,
@@ -563,13 +595,23 @@ class Inbox {
 
   setFocus(id: string | null, scroll = true) {
     this.focusId = id;
-    if (scroll && id) {
-      tick().then(() =>
-        host()
-          .root.querySelector(`[data-row="${CSS.escape(id)}"]`)
-          ?.scrollIntoView({ block: 'nearest' }),
-      );
-    }
+    if (scroll && id) scrollToRow(id);
+  }
+
+  /**
+   * Whether the focused row can be seen, for the keys that clear it or its repo: they must not
+   * reach a row you don't know you are on (scrolled away, collapsed, or hidden by the filters).
+   * If it can't, say so and scroll to it, so the same key works when pressed again. One that isn't
+   * listed keeps the focus, as ever, for when it is listed again.
+   */
+  focusInView(): boolean {
+    const id = this.focusId;
+    if (!id || rowOnScreen(id)) return true;
+    if (this.nav.includes(id)) {
+      scrollToRow(id, 'center');
+      this.toast('Nothing changed: the highlighted row was off screen. Here it is; press the key again to go ahead.');
+    } else this.toast("Nothing changed: the highlighted row isn't in the list shown. Press j to go to the first one.");
+    return false;
   }
 
   /**
@@ -582,13 +624,15 @@ class Inbox {
   }
 
   /**
-   * Rows put back can push the focused one behind "show more", where the keys would act on a row
-   * that isn't shown: focus the top row of its repo instead.
+   * Rows put back, or a full refresh, can push the focused one behind "show more", where the keys
+   * would act on a row that isn't shown: focus the top row of its repo instead. (Not one the
+   * filters hide: that keeps the focus.)
    */
   #focusShown() {
     const g = this.groupOf(this.focusId);
     const shown = g ? this.shown(g) : [];
-    if (shown.length && !shown.some((n) => n.id === this.focusId)) this.setFocus(shown[0].id);
+    const isFocus = (n: Thread) => n.id === this.focusId;
+    if (shown.length && g?.items.some(isFocus) && !shown.some(isFocus)) this.setFocus(shown[0].id);
   }
 
   moveFocus(delta: number) {
@@ -785,7 +829,9 @@ class Inbox {
   #dropRows(ids: string[]) {
     const present = ids.filter((id) => id in this.items);
     if (!present.length) return;
-    this.focusId = this.#focusAfterRemoving(present);
+    const focus = this.#focusAfterRemoving(present);
+    // Scrolled to: with a tall repo gone, the next row can be above what is on screen.
+    if (focus !== this.focusId) this.setFocus(focus);
     for (const id of present) {
       delete this.items[id];
       this.selected.delete(id);

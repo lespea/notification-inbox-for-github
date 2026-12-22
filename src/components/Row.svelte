@@ -61,7 +61,7 @@
   data-selected={selected || undefined}
   data-focused={focused || undefined}
   class="group/row scroll-mt-[calc(var(--header-h,53px)+3.5rem)] cursor-pointer border-t border-line py-1.5 pr-2.5 pl-5 first:border-t-0 hover:bg-hover
-    {selected ? 'bg-sel hover:bg-sel' : ''} {focused ? 'bg-hover shadow-[inset_3px_0_0_var(--gh-accent)]' : ''}"
+    {selected ? 'bg-sel hover:bg-sel' : ''} {focused ? 'row-focused' : ''}"
   onclick={onRowClick}
   onauxclick={onRowAux}
   onmousedown={onRowMouseDown}
