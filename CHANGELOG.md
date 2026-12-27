@@ -3,6 +3,14 @@
 What changed for users in each version. `just release` drafts each new section from the commits
 since the last release (see AGENTS.md); AMO and Firefox's update details show the same text.
 
+## 0.5.1 - 2026-12-27
+
+### New
+
+- A progress bar shows how far a slow load is
+- Notifications that come in while you look at the list are marked "just in", and clearing a repo or
+  the whole list leaves them the first time
+
 ## 0.5.0 - 2026-12-27
 
 ### New
