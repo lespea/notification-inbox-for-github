@@ -111,6 +111,13 @@ class Inbox {
    * full one sorts everything by date again.
    */
   #leading = $state.raw<{ repos: string[]; ids: string[] }>({ repos: [], ids: [] });
+  /**
+   * Threads an automatic refresh added to the list you were looking at, or found new activity in.
+   * They are marked as such, and what clears a whole repo or list (E, A, R, Mark all read) leaves
+   * them the first time: you may not have noticed them. Until the focus has been on the row, or
+   * comes to or leaves its repo, or a full refresh.
+   */
+  arrived = new SvelteSet<string>();
   reasons = new SvelteSet<string>();
   types = new SvelteSet<string>();
   filterText = $state('');
@@ -485,6 +492,7 @@ class Inbox {
         this.#heldPlace.clear();
         this.#leading = { repos: [], ids: [] };
       } else if (focus) this.#holdPlace(focus);
+      this.#noteArrived(next, full);
       this.items = next;
       for (const id of this.selected) if (!(id in next)) this.selected.delete(id);
       this.focusId = focus && focus in next ? focus : null;
@@ -519,6 +527,20 @@ class Inbox {
       this.notice = notice;
       this.status = this.lastFetch ? "Couldn't refresh" : "Couldn't load";
       return false;
+    }
+  }
+
+  /** Before `next` replaces the list: note what is new in it (see `arrived`). */
+  #noteArrived(next: Record<string, Thread>, full: boolean) {
+    if (full) this.arrived.clear();
+    for (const id of this.arrived) if (!(id in next)) this.arrived.delete(id);
+    // In a list that was empty everything is new, and there is nothing to tell it apart from.
+    if (full || !this.all.length) return;
+    for (const n of Object.values(next)) {
+      const before = this.items[n.id];
+      // A kept thread that wasn't listed was put back in another tab: no news.
+      const isNew = before ? n.updated_at > before.updated_at : !this.#isKept(n.id);
+      if (n.unread && isNew) this.arrived.add(n.id);
     }
   }
 
@@ -630,8 +652,20 @@ class Inbox {
   // ------------------------------------------------------------ focus
 
   setFocus(id: string | null, scroll = true) {
+    this.#noticeArrived(this.focusId, id);
     this.focusId = id;
     if (scroll && id) scrollToRow(id);
+  }
+
+  /** The focus moves: the rows it leaves and comes to were seen, and in another repo, all of both repos. */
+  #noticeArrived(from: string | null, to: string | null) {
+    if (!this.arrived.size) return;
+    const repoOf = (id: string | null) => (id ? this.items[id]?.repository.full_name : undefined);
+    const repos = [repoOf(from), repoOf(to)];
+    const moved = repos[0] !== repos[1];
+    for (const id of this.arrived) {
+      if (id === from || id === to || (moved && repos.includes(repoOf(id)))) this.arrived.delete(id);
+    }
   }
 
   /**
@@ -764,6 +798,21 @@ class Inbox {
     return ids.map((id) => this.items[id]).filter(Boolean);
   }
 
+  /**
+   * `ids` without those that have just arrived, for the actions on a whole repo or list. It says how
+   * many were left, and they count as seen from then on: the same action again includes them.
+   */
+  #sparingArrived(ids: string[]): string[] {
+    const left = ids.filter((id) => this.arrived.has(id));
+    if (!left.length) return ids;
+    const rest = ids.filter((id) => !this.arrived.has(id));
+    for (const id of left) this.arrived.delete(id);
+    this.toast(
+      `Left ${left.length} notification(s) that just came in or have new activity. Do it again to include them.`,
+    );
+    return rest;
+  }
+
   /** Optimistically flip items to read, run `request`, revert whatever it reports as failed. */
   async #optimisticRead(items: Thread[], request: (xs: Thread[]) => Promise<Thread[]>, failMsg: string) {
     if (!items.length) return;
@@ -837,13 +886,16 @@ class Inbox {
 
   /**
    * Everything in a repo. With no filters this is one repo-level call, bounded by the newest
-   * timestamp shown so anything that arrived since stays unread.
+   * timestamp shown so anything that arrived since stays unread. What has just come in is left the
+   * first time (see `arrived`), and the rest is then marked one by one.
    */
   markGroupRead(repo: string) {
     const g = this.groups.find((x) => x.repo === repo);
     const gh = this.#gh;
     if (!g || !gh) return;
-    if (this.filtersActive || this.truncated) return this.markRead(g.items.map((n) => n.id));
+    const unread = g.items.filter((n) => n.unread).map((n) => n.id);
+    const ids = this.#sparingArrived(unread);
+    if (this.filtersActive || this.truncated || ids.length < unread.length) return this.markRead(ids);
     return this.#optimisticRead(
       g.items.filter((n) => n.unread),
       this.#batch(() => gh.markRepoRead(repo, g.newest)),
@@ -851,11 +903,13 @@ class Inbox {
     );
   }
 
+  /** Everything listed, in the same way. */
   markAllRead() {
     const gh = this.#gh;
     if (!gh) return;
-    if (this.filtersActive || this.truncated) return this.markRead(this.visibleIds);
     const items = this.#threads(this.visibleIds).filter((n) => n.unread);
+    const ids = this.#sparingArrived(items.map((n) => n.id));
+    if (this.filtersActive || this.truncated || ids.length < items.length) return this.markRead(ids);
     const newest =
       items
         .map((n) => n.updated_at)
@@ -898,6 +952,7 @@ class Inbox {
     for (const id of present) {
       delete this.items[id];
       this.selected.delete(id);
+      this.arrived.delete(id);
     }
     for (const n of this.all) repos.delete(n.repository.full_name);
     for (const repo of repos) this.#heldPlace.delete(repo); // nothing left of it
@@ -962,22 +1017,29 @@ class Inbox {
   /**
    * Done for everything listed: every thread that matches the filters, including collapsed repos
    * and rows behind "show more". Only what this page has loaded; whatever GitHub has got since the
-   * last refresh is left alone. `ids`: those listed when it was asked for, if that was a while ago.
+   * last refresh is left alone, and so is, the first time, what has just come in (see `arrived`).
+   * `ids`: those listed when it was asked for, if that was a while ago.
    */
   markAllDone(ids = this.visibleIds) {
-    return this.markDone(ids);
+    const seen = new Set(this.#sparingArrived(this.visibleIds));
+    return this.markDone(ids.filter((id) => seen.has(id)));
   }
 
   /**
    * Done for the rows a repo shows. Those behind "show more" are left alone and come up next, in the
    * same place and with the focus on the first of them, so the repo can be cleared a batch at a time.
-   * A collapsed repo shows no rows to choose from: all of it is marked.
+   * A collapsed repo shows no rows to choose from: all of it is marked. Rows that have just come in
+   * are left the first time (see `arrived`), with the focus on the first of them.
    */
   markGroupDone(repo: string) {
     const g = this.groups.find((x) => x.repo === repo);
     if (!g || !this.#gh) return;
-    const ids = (this.collapsed.has(repo) ? g.items : this.shown(g)).map((n) => n.id);
-    return this.markDone(ids);
+    const collapsed = this.collapsed.has(repo);
+    const ids = (collapsed ? g.items : this.shown(g)).map((n) => n.id);
+    const seen = this.#sparingArrived(ids);
+    const left = ids.find((id) => !seen.includes(id));
+    if (left && !collapsed && this.groupOf(this.focusId)?.repo === repo) this.setFocus(left);
+    return this.markDone(seen);
   }
 
   async unsubscribe(ids: string[]) {

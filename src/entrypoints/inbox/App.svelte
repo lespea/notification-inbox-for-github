@@ -66,7 +66,8 @@
 
   async function allDone() {
     // The threads counted in the question are the ones marked, whatever a refresh meanwhile lists.
-    const ids = [...inbox.visibleIds];
+    // Those that have just arrived aren't: markAllDone() leaves them, and says so.
+    const ids = inbox.visibleIds.filter((id) => !inbox.arrived.has(id));
     if (ids.length > ASK_ALL_DONE_OVER) {
       const ok = await confirmDialog.ask(
         inbox.filtersActive

@@ -92,6 +92,14 @@
       onauxclick={onTitleAux}>{n.subject.title}</a
     >
     <div class="flex flex-wrap gap-x-2.5 text-xs text-muted">
+      {#if inbox.arrived.has(n.id)}
+        <span
+          data-arrived
+          class="font-semibold text-accent"
+          title="Came in, or has new activity, while you were on this list. Clearing the whole repo or list leaves it the first time."
+          >just in</span
+        >
+      {/if}
       {#if num}<span>#{num}</span>{/if}
       <span class={DIRECT_REASONS.has(n.reason) ? 'font-semibold text-accent' : ''}>{reasonLabel(n.reason)}</span>
       {#if info.author}<span title="Opened by {info.author}">{info.author}</span>{/if}

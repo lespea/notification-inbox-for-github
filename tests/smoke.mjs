@@ -2026,6 +2026,130 @@ if (fake) {
   await setFilter('');
 }
 
+// What an automatic refresh adds to the repo you are on is marked, and clearing the repo or the list
+// leaves it the first time.
+if (fake) {
+  await until(() => !$('.animate-spin') && !$('[data-saving]'));
+  await dismissUndo();
+  const template = fake.threads.find((t) => t.subject.type === 'Issue');
+  const at = Date.now() + 40_000;
+  const add = (id, repo, ms) => {
+    const t = {
+      ...structuredClone(template),
+      id,
+      unread: true,
+      done: false,
+      updated_at: new Date(at + ms).toISOString(),
+      last_read_at: null,
+      url: `https://api.github.com/notifications/threads/${id}`,
+      subscription_url: `https://api.github.com/notifications/threads/${id}/subscription`,
+    };
+    t.subject.title = `Livelist ${id}`;
+    t.repository.full_name = repo;
+    fake.threads.push(t);
+    return t;
+  };
+  const input = $('input[type=search]');
+  const setFilter = async (value) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(50);
+  };
+  const row = (t) => $(`[data-row="${t.id}"]`);
+  const marked = () =>
+    $$('[data-arrived]')
+      .map((el) => el.closest('[data-row]').dataset.row)
+      .sort()
+      .join();
+  const ids = (...ts) => ts.map((t) => t.id).join();
+  const autoRefresh = async () => {
+    fromBackground({ type: 'inbox-focused' });
+    await wait(20);
+    await until(() => !$('.animate-spin'));
+    await wait(50);
+  };
+  const settled = async () => {
+    await wait(50);
+    await until(() => !$('[data-saving]'));
+  };
+  const LEFT = /^Left 1 notification\(s\) that just came in/;
+
+  const a = add('9801', 'acme/live', 0);
+  const b = add('9802', 'acme/live', -10);
+  const other = add('9811', 'acme/live-other', -20);
+  await refresh();
+  await setFilter('Livelist');
+  for (let i = rows().length; i > 0; i--) await press('k');
+  step('(three rows, the first focused, none marked)', rows().length === 3 && !!row(a).dataset.focused && !marked());
+  const c = add('9803', 'acme/live', 10);
+  await autoRefresh();
+  step('a thread that comes in is marked as just in', marked() === ids(c), marked());
+  await autoRefresh();
+  step('...and still is after another automatic refresh', marked() === ids(c), marked());
+
+  if (workflow === 'read') {
+    const from = mutations.length;
+    await press('R');
+    await settled();
+    step('R leaves it unread and marks the others', c.unread && !a.unread && !b.unread && hasToast(LEFT));
+    step(
+      '...one by one, not with a call for the whole repo',
+      mutations.slice(from).every((m) => m.startsWith('PATCH ')),
+      mutations.slice(from).join(' | '),
+    );
+    await press('R');
+    await settled();
+    step('...and R again marks it too', !c.unread);
+    // Not in the list any more in the plain read workflow after this: put them back as they were.
+    for (const t of [a, b, c])
+      Object.assign(t, { unread: true, updated_at: new Date(at + 100 + Number(t.id)).toISOString() });
+    await refresh();
+    for (let i = rows().length; i > 0; i--) await press('k');
+    const d = add('9804', 'acme/live', 20_000);
+    await autoRefresh();
+    step('(another one comes in)', marked() === ids(d), marked());
+    await press('E');
+    await settled();
+    step('E leaves it, focused', !d.done && !!row(d)?.dataset.focused, marked());
+  } else {
+    await press('E');
+    await settled();
+    step(
+      'E marks the others done and leaves it, focused and no longer marked',
+      a.done && b.done && !c.done && !!row(c)?.dataset.focused && !marked() && hasToast(LEFT),
+      toastTexts().join(' | '),
+    );
+    await press('E');
+    await settled();
+    step('...and E again marks it done, and nothing of the other repo', c.done && !other.done);
+  }
+  await refresh();
+  await dismissUndo();
+
+  // New activity in a listed thread counts as well; seeing the row, or leaving the repo, ends it.
+  const e = add('9821', 'acme/live-other', -30);
+  await refresh();
+  for (let i = rows().length; i > 0; i--) await press('k');
+  while (!row(other).dataset.focused) await press('j');
+  Object.assign(e, { updated_at: new Date(at + 30_000).toISOString() });
+  await autoRefresh();
+  step('new activity in a listed thread marks it', marked() === ids(e), marked());
+  await press('j');
+  step('...until the focus is on it', !!row(e).dataset.focused && !marked(), marked());
+
+  // A: everything but what has just come in, in any repo.
+  const f = add('9831', 'acme/live-new', 31_000);
+  await autoRefresh();
+  step('a repo that comes in is marked too', marked() === ids(f), marked());
+  await press('A');
+  await settled();
+  step('A leaves it', other.done && e.done && !f.done && rows().length === 1, `${rows().length} rows`);
+  await press('A');
+  await settled();
+  step('...and A again marks it done', f.done && rows().length === 0, `${rows().length} rows`);
+  await setFilter('');
+}
+
 // A batch that comes into an empty list: its top row is focused, as on the first load, so the keys
 // work straight away. Last: it empties the inbox once more.
 if (fake) {
