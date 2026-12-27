@@ -8,7 +8,7 @@ import { fetchInbox } from './fetch-inbox';
 import { host } from './host';
 import { accountInUse, apiAccess, githubFor, openTab, recorder } from './inbox-api';
 import { fetchPeek, type Peek } from './peek';
-import { keepRowInPlace, rowOnScreen, scrollToRow } from './row-view';
+import { keepRowInPlace, rowOnScreen, scrollToRepo, scrollToRow } from './row-view';
 import {
   addOpened,
   addRestored,
@@ -97,9 +97,9 @@ class Inbox {
   collapsed = new SvelteSet<string>();
   expanded = new SvelteSet<string>();
   /**
-   * Repo -> the newest timestamp it had when its shown rows were marked done with more behind them.
-   * It is sorted by that, so the card stays where it is while its next rows come up instead of
-   * moving down to where their older dates belong. Until a full refresh, or the repo is cleared.
+   * Repo -> the newest timestamp it had when some of its rows, but not all, were taken out. It is
+   * sorted by that, so the card stays where it is instead of moving down to where the older dates
+   * of its other rows belong, and the page after it. Until a full refresh, or the repo is cleared.
    */
   #heldPlace = new SvelteMap<string, string>();
   /**
@@ -224,12 +224,14 @@ class Inbox {
         unread: items.filter((n) => n.unread).length,
       };
     });
-    const place = (g: RepoGroup) => {
-      const held = this.#heldPlace.get(g.repo);
-      return held && held > g.newest ? held : g.newest; // ISO strings sort chronologically
-    };
-    out.sort((a, b) => place(b).localeCompare(place(a)));
+    out.sort((a, b) => this.#place(b).localeCompare(this.#place(a)));
     return this.#leadingFirst(out, this.#leading.repos, (g) => g.repo);
+  }
+
+  /** The timestamp a repo is sorted by (see #heldPlace). */
+  #place(g: RepoGroup): string {
+    const held = this.#heldPlace.get(g.repo);
+    return held && held > g.newest ? held : g.newest; // ISO strings sort chronologically
   }
 
   /** Keep the thread, its repo and everything above them where they are in the list (see #leading). */
@@ -653,12 +655,19 @@ class Inbox {
     if (i === 0) host().scrollToTop();
   }
 
-  /** The id focus should move to if `ids` disappear. */
+  /**
+   * The id focus should move to if `ids` disappear: the next row shown in its repo, else the one
+   * that comes up there from behind "show more", else the next row of another repo.
+   */
   #focusAfterRemoving(ids: string[]): string | null {
     const gone = new Set(ids);
     if (!this.focusId || !gone.has(this.focusId)) return this.focusId;
     const nav = this.nav;
     const i = nav.indexOf(this.focusId);
+    const g = this.groupOf(this.focusId);
+    const inRepo = i < 0 || !g ? [] : g.items.map((n) => n.id);
+    const nextInRepo = inRepo.slice(inRepo.indexOf(this.focusId) + 1).find((id) => !gone.has(id));
+    if (nextInRepo) return nextInRepo;
     const after = nav.slice(i + 1).find((id) => !gone.has(id));
     const before = nav
       .slice(0, i)
@@ -825,17 +834,39 @@ class Inbox {
     );
   }
 
+  /**
+   * The collapsed repo that comes up in place of the focused row's once `ids` are gone, if the
+   * focus moves to `focus` in another repo; null if the next repo there is open, or there is none.
+   */
+  #collapsedNext(ids: string[], focus: string | null): string | null {
+    const from = this.groupOf(this.focusId);
+    if (!from || this.groupOf(focus)?.repo === from.repo) return null;
+    const gone = new Set(ids);
+    const later = this.groups.slice(this.groups.indexOf(from) + 1);
+    const next = later.find((g) => g.items.some((n) => !gone.has(n.id)));
+    return next && this.collapsed.has(next.repo) ? next.repo : null;
+  }
+
   /** Take rows out of the list, moving focus off them and deselecting them. */
   #dropRows(ids: string[]) {
     const present = ids.filter((id) => id in this.items);
     if (!present.length) return;
     const focus = this.#focusAfterRemoving(present);
-    // Scrolled to: with a tall repo gone, the next row can be above what is on screen.
-    if (focus !== this.focusId) this.setFocus(focus);
+    // Scrolled to: with a tall repo gone, the next row can be above what is on screen. Not past
+    // collapsed repos, though, which can be a long way: then to the one that comes up next.
+    if (focus !== this.focusId) {
+      const next = this.#collapsedNext(present, focus);
+      this.setFocus(focus, !next);
+      if (next) scrollToRepo(next);
+    }
+    const repos = new Set(this.#threads(present).map((n) => n.repository.full_name));
+    for (const g of this.groups) if (repos.has(g.repo)) this.#heldPlace.set(g.repo, this.#place(g));
     for (const id of present) {
       delete this.items[id];
       this.selected.delete(id);
     }
+    for (const n of this.all) repos.delete(n.repository.full_name);
+    for (const repo of repos) this.#heldPlace.delete(repo); // nothing left of it
     this.#pushBadge();
   }
 
@@ -912,17 +943,7 @@ class Inbox {
     const g = this.groups.find((x) => x.repo === repo);
     if (!g || !this.#gh) return;
     const ids = (this.collapsed.has(repo) ? g.items : this.shown(g)).map((n) => n.id);
-    if (ids.length === g.items.length) {
-      this.#heldPlace.delete(repo);
-      return this.markDone(ids);
-    }
-    const held = this.#heldPlace.get(repo);
-    if (!held || held < g.newest) this.#heldPlace.set(repo, g.newest);
-    const hadFocus = this.groupOf(this.focusId)?.repo === repo;
-    const sent = this.markDone(ids); // the rows are gone from the list once this returns
-    const next = this.groups.find((x) => x.repo === repo);
-    if (hadFocus && next) this.setFocus(this.shown(next)[0].id);
-    return sent;
+    return this.markDone(ids);
   }
 
   async unsubscribe(ids: string[]) {

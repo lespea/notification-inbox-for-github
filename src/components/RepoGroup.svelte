@@ -30,7 +30,7 @@
 </script>
 
 <section
-  class="mb-3.5 overflow-hidden rounded-lg border {active ? 'border-accent' : 'border-line'}"
+  class="mb-3.5 scroll-mt-[calc(var(--header-h,53px)+3.5rem)] overflow-hidden rounded-lg border {active ? 'border-accent' : 'border-line'}"
   data-repo={g.repo}
   data-active={active || undefined}
 >

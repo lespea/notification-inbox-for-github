@@ -907,11 +907,15 @@ if (fake) {
   for (const k of ['e', 'E', 'm', 'r', 'R', 'x', '*']) await press(k);
   step('inbox actions do nothing in the History view', mutations.length === sent);
   await press('Enter');
+  // One that is still unread in the inbox is marked read as well, as when it is opened there.
+  const [openedTab, ...marked] = mutations.slice(sent);
+  const openedId = historyRows()[1].dataset.historyRow;
   step(
     'Enter opens the focused thread',
-    mutations.length === sent + 1 &&
-      mutations.at(-1).startsWith(`TAB ${historyRows()[1].querySelector('a').href}`) &&
-      mutations.at(-1).endsWith('active=true'),
+    openedTab?.startsWith(`TAB ${historyRows()[1].querySelector('a').href}`) &&
+      openedTab.endsWith('active=true') &&
+      (!marked.length || marked.join() === `PATCH /notifications/threads/${openedId}`),
+    mutations.slice(sent).join(', '),
   );
 
   const search = $('[data-history] input[type=search]');

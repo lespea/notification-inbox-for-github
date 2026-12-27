@@ -31,6 +31,12 @@ export function scrollToRow(id: string, block: 'nearest' | 'center' = 'nearest')
   tick().then(() => rowEl(id)?.scrollIntoView({ block }));
 }
 
+/** The same for a repo's card (a collapsed one: its header is all there is to it). */
+export function scrollToRepo(repo: string) {
+  const card = () => host().root.querySelector<HTMLElement>(`[data-repo="${CSS.escape(repo)}"]`);
+  tick().then(() => card()?.scrollIntoView({ block: 'nearest' }));
+}
+
 /**
  * Call before the list changes: once the change is drawn, the row is where it was on the screen,
  * whatever came or went above it. At the very top of the page nothing is scrolled away (a notice

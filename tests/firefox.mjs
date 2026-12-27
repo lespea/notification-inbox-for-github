@@ -1420,6 +1420,42 @@ if (netFake) {
     now.active,
   );
 
+  // Clearing part of a repo whose other threads are older than every other repo's: it stays put.
+  for (const t of mine) t.done = true;
+  const [newest] = arrive('partly', 1, 0);
+  const [older] = arrive('partly', 1, 60 * MIN);
+  for (let i = 0; i < 30; i++) arrive(`other-${i}`, 2, (i + 1) * MIN);
+  await goExt('options.html');
+  await goExt('inbox.html');
+  await until(rowSel(newest), 15_000);
+  await until(`!document.querySelector('.animate-spin')`, 10_000);
+  was = await place();
+  step('(on the newest thread of the top repo)', was.id === newest && was.repos[0] === 'place/partly');
+  await key('e');
+  await until(`!document.querySelector('[data-row="${newest}"]')`, 3000);
+  now = await place();
+  step(
+    'e: the repo stays where it is with its older threads, and the page does not move',
+    now.id === older && now.repos[0] === 'place/partly' && now.scroll === was.scroll,
+    `${was.scroll} -> ${now.scroll}, ${now.repos.indexOf('place/partly')}`,
+  );
+
+  // Collapsed repos between the one cleared and the next open one.
+  await evaluate(
+    `([...document.querySelectorAll('section[data-repo] > header > button:first-child')].slice(1, -1).forEach((b) => b.click()), true)`,
+  );
+  await wait(100);
+  was = await place();
+  await key('E');
+  await until(`!document.querySelector('[data-row="${older}"]')`, 3000);
+  now = await place();
+  step(
+    'E before collapsed repos: the page stays there instead of going to the next open one',
+    now.active === was.repos.at(-1) && now.scroll === was.scroll,
+    `${was.scroll} -> ${now.scroll}, ${now.active}`,
+  );
+  await until(`!document.querySelector('[data-saving]')`, 5000);
+
   for (const t of mine) netFake.threads.splice(netFake.threads.indexOf(t), 1);
 }
 
