@@ -175,7 +175,7 @@
   }
 
   function onVisibility() {
-    if (host().visible() && Date.now() - inbox.lastFetch > 30_000) inbox.load(false);
+    if (host().visible() && Date.now() - inbox.lastFetch > 30_000) inbox.catchUp();
   }
 
   $effect(() => {

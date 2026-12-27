@@ -2137,6 +2137,29 @@ if (fake) {
   await press('j');
   step('...until the focus is on it', !!row(e).dataset.focused && !marked(), marked());
 
+  // What comes in while the inbox is hidden is not marked, whether the hidden tab loads it or the
+  // load on coming back does.
+  const show = (state) => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  const loaded = async () => {
+    await wait(20);
+    await until(() => !$('.animate-spin'));
+    await wait(50);
+  };
+  show('hidden');
+  const g = add('9822', 'acme/live-other', 30_100);
+  fromBackground({ type: 'unread-changed' });
+  await loaded();
+  step('a thread that comes in while the tab is hidden is not marked', !!row(g) && !marked(), marked());
+  const h = add('9823', 'acme/live-other', 30_200);
+  show('visible');
+  const { now } = Date;
+  Date.now = () => now() + 31_000; // the last load is long enough ago to load again
+  document.dispatchEvent(new Event('visibilitychange'));
+  Date.now = now;
+  await loaded();
+  step('...nor one found on coming back', !!row(h) && !marked(), marked());
+  delete document.visibilityState;
+
   // A: everything but what has just come in, in any repo.
   const f = add('9831', 'acme/live-new', 31_000);
   await autoRefresh();

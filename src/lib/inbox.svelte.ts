@@ -113,6 +113,7 @@ class Inbox {
   #leading = $state.raw<{ repos: string[]; ids: string[] }>({ repos: [], ids: [] });
   /**
    * Threads an automatic refresh added to the list you were looking at, or found new activity in.
+   * Not what came in while the inbox was hidden: you see that list afresh when you come back.
    * They are marked as such, and what clears a whole repo or list (E, A, R, Mark all read) leaves
    * them the first time: you may not have noticed them. Until the focus has been on the row, or
    * comes to or leaves its repo, or a full refresh.
@@ -374,6 +375,15 @@ class Inbox {
     if (!host().visible()) this.load(false);
   }
 
+  /** The load in flight is for an inbox that is shown again: what it finds came in while you were away. */
+  #catchingUp = false;
+
+  /** The inbox is shown again: load what the hidden one may have missed. */
+  catchUp() {
+    this.#catchingUp = true;
+    return this.load(false);
+  }
+
   /** The top row a refresh() in flight put the focus on; null if none is, or there was no row. */
   #refreshTop: string | null = null;
 
@@ -398,7 +408,10 @@ class Inbox {
    * new settings.
    */
   async load(full: boolean) {
-    if (!this.#gh) return;
+    if (!this.#gh) {
+      this.#catchingUp = false;
+      return;
+    }
     if (full) this.bar.start();
     if (this.loading) {
       this.#queued = this.#queued || full;
@@ -416,6 +429,7 @@ class Inbox {
     } finally {
       this.#queued = null;
       this.#refreshTop = null;
+      this.#catchingUp = false;
       this.loading = false;
       this.bar.end(ok);
     }
@@ -535,7 +549,7 @@ class Inbox {
     if (full) this.arrived.clear();
     for (const id of this.arrived) if (!(id in next)) this.arrived.delete(id);
     // In a list that was empty everything is new, and there is nothing to tell it apart from.
-    if (full || !this.all.length) return;
+    if (full || !this.all.length || this.#catchingUp || !host().visible()) return;
     for (const n of Object.values(next)) {
       const before = this.items[n.id];
       // A kept thread that wasn't listed was put back in another tab: no news.
