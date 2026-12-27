@@ -234,6 +234,8 @@
     };
   });
 
+  const loadProgress = $derived(inbox.bar.progress);
+
   const setShowRead = (showRead: Settings['showRead']) => setSettings({ showRead });
 </script>
 
@@ -278,6 +280,29 @@
     <a href="https://github.com/notifications?native=1" title="GitHub's own page (this tab then stays on it)">GitHub view</a>
     <button type="button" class="link-btn" onclick={openSettings}>Settings</button>
   </nav>
+  {#if inbox.bar.shown && !showingHistory}
+    <!-- Over the header's bottom border, so nothing moves when it comes and goes. -->
+    <div
+      class="absolute inset-x-0 -bottom-px h-0.5 overflow-hidden transition-opacity duration-200 {inbox.bar.fading
+        ? 'opacity-0'
+        : ''}"
+      role="progressbar"
+      aria-label="Loading notifications"
+      aria-valuemin={0}
+      aria-valuemax={loadProgress.total || undefined}
+      aria-valuenow={loadProgress.total ? loadProgress.done : undefined}
+      data-load-bar
+    >
+      {#if loadProgress.filled}
+        <div
+          class="h-full bg-accent transition-[width] duration-200 motion-reduce:transition-none"
+          style:width="{loadProgress.filled * 100}%"
+        ></div>
+      {:else}
+        <div class="load-bar-moving h-full w-1/4 bg-accent"></div>
+      {/if}
+    </div>
+  {/if}
 </header>
 
 {#if !showingHistory}
@@ -314,7 +339,7 @@
     {#if inbox.hasToken}
       <div class="py-16 text-center text-base text-muted">
         {#if inbox.loading && !inbox.all.length}
-          Loading…
+          Loading…{inbox.bar.shown && loadProgress.total ? ` ${loadProgress.done} of ${loadProgress.total}` : ''}
         {:else if inbox.all.length && inbox.filtersActive}
           Nothing matches the current filters.
         {:else if inbox.lastFetch}

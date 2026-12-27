@@ -1126,6 +1126,66 @@ if (fake) {
   );
   await setCredentials({ token });
   step('token switched back: notifications return', await until(() => rows().length > 0));
+
+  // The load bar: only for a load somebody waits for, and only once it has taken a while.
+  const bar = () => $('[data-load-bar]');
+  let barSeen = false;
+  const watcher = new MutationObserver(() => {
+    barSeen ||= !!bar();
+  });
+  await until(() => !$('.animate-spin') && !bar());
+  watcher.observe(document.body, { childList: true, subtree: true });
+  await refresh();
+  await idle();
+  await wait(500);
+  step('a quick refresh shows no load bar', !barSeen);
+  watcher.disconnect();
+
+  release = await hold();
+  step('a slow one does not show it at once', !bar());
+  step(
+    '...but after a moment, with no value before the first page has come',
+    (await until(() => bar(), 2000)) &&
+      !bar().hasAttribute('aria-valuenow') &&
+      !!bar().querySelector('.load-bar-moving'),
+  );
+  release();
+  step('...and it goes when the load is done', await until(() => !bar(), 3000));
+
+  await idle();
+  const sentBefore = lists.length;
+  gate = Promise.withResolvers();
+  const poll = gate;
+  fromBackground({ type: 'inbox-focused' });
+  await until(() => lists.length > sentBefore);
+  await wait(600);
+  step('an automatic refresh shows none, however slow', !!$('.animate-spin') && !bar());
+  await press('.');
+  step('...until you ask for one meanwhile', await until(() => bar(), 2000));
+  poll.resolve();
+  await until(() => !$('.animate-spin') && !bar());
+
+  // A first load: the empty page says how far it is. One kept thread's request is held open.
+  await setCredentials({ token: '' });
+  await until(() => !rows().length);
+  const lists304 = intercept;
+  const slow = Promise.withResolvers();
+  const extra = fake.threads.find((t) => !t.unread && !t.done) ?? fake.threads.find((t) => !t.done);
+  await storage.set({ [`restored:${extra.id}`]: Date.now() });
+  intercept = async (method, url, opts) => {
+    if (new URL(url).pathname === `/notifications/threads/${extra.id}`) await slow.promise;
+    return lists304(method, url, opts);
+  };
+  await setCredentials({ token });
+  step(
+    'a slow first load says how far it is',
+    await until(() => /Loading… \d+ of \d+/.test($('main').textContent) && bar()?.hasAttribute('aria-valuenow'), 3000),
+    $('main').textContent.trim(),
+  );
+  slow.resolve();
+  step('...and lists the notifications', await until(() => rows().length > 0 && !bar()));
+  await storage.remove(`restored:${extra.id}`);
+  await idle();
   intercept = null;
 }
 

@@ -576,6 +576,22 @@ test('listNotifications() asks for the pages after the first side by side, a few
   assert.equal(seen.most, 6);
 });
 
+test('listNotifications() tells how many pages have come, and of how many', async (t) => {
+  let count = 520;
+  const seen = slowList(t, () => (seen.pages.length > 1 ? count : 520));
+  const pagesTold = async (options) => {
+    const told = [];
+    seen.pages.length = 0;
+    await new GitHub(TOKEN).listNotifications({ ...options, onPage: (...p) => told.push(p.join('/')) });
+    return told;
+  };
+  const upTo = (n, total = n) => Array.from({ length: n }, (_, i) => `${i + 1}/${total}`);
+  assert.deepEqual(await pagesTold(), upTo(11));
+  assert.deepEqual(await pagesTold({ maxPages: 4 }), upTo(4));
+  count = 600; // grows meanwhile: a 12th page
+  assert.deepEqual(await pagesTold(), [...upTo(11), '12/12']);
+});
+
 test('listNotifications(): a page limit holds side by side, and a list that grows meanwhile is followed', async (t) => {
   let count = 520;
   const seen = slowList(t, () => (seen.pages.length > 1 ? count : 520));

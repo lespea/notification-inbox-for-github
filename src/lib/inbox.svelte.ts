@@ -8,6 +8,7 @@ import { Enricher, infoKey } from './enrich';
 import { fetchInbox } from './fetch-inbox';
 import { host } from './host';
 import { accountInUse, apiAccess, githubFor, openTab, recorder } from './inbox-api';
+import { LoadBar } from './load-bar.svelte';
 import { fetchPeek, type Peek } from './peek';
 import { keepRowInPlace, rowOnScreen, scrollToRepo, scrollToRow } from './row-view';
 import {
@@ -120,6 +121,8 @@ class Inbox {
   peeks = $state<Record<string, PeekState>>({});
   truncated = $state(false);
   loading = $state(false);
+  /** Shows how far a load is that you are waiting for: any but an automatic refresh. */
+  readonly bar = new LoadBar();
   lastFetch = $state(0);
   status = $state('');
   notice = $state<Notice | null>(null);
@@ -389,21 +392,25 @@ class Inbox {
    */
   async load(full: boolean) {
     if (!this.#gh) return;
+    if (full) this.bar.start();
     if (this.loading) {
       this.#queued = this.#queued || full;
       return;
     }
     this.loading = true;
     let fresh = false;
+    let ok = false;
     try {
       for (let next: boolean | null = full; next !== null && this.#gh; next = this.#queued) {
         this.#queued = null;
-        if (await this.#fetch(this.#gh, next)) fresh = true;
+        ok = await this.#fetch(this.#gh, next);
+        if (ok) fresh = true;
       }
     } finally {
       this.#queued = null;
       this.#refreshTop = null;
       this.loading = false;
+      this.bar.end(ok);
     }
     // Details (state, author) fill in after the spinner stops. A load that starts meanwhile is
     // fine: the enricher skips what another run is already fetching.
@@ -418,11 +425,18 @@ class Inbox {
     const epoch = this.#epoch;
     const started = Date.now();
     this.status = 'Loading…';
+    this.bar.reset();
     try {
-      const { items, truncated, gone, failed } = await fetchInbox(gh, this.settings, this.#kept(), (id) => {
-        const n = this.items[id];
-        return n && ($state.snapshot(n) as Thread);
-      });
+      const { items, truncated, gone, failed } = await fetchInbox(
+        gh,
+        this.settings,
+        this.#kept(),
+        (id) => {
+          const n = this.items[id];
+          return n && ($state.snapshot(n) as Thread);
+        },
+        (done, total) => this.bar.report(done, total),
+      );
       if (epoch !== this.#epoch) return false;
       if (gone.length) this.#forgetOpened(gone);
       const listsRead = !this.doneMode && this.settings.showRead;

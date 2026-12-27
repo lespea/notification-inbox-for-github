@@ -394,23 +394,33 @@ export class GitHub {
    * The first page says how many there are, so the others are asked for side by side, in `slot`s.
    * Whatever follows the last of them (the list grew, or the first page didn't say) is then
    * followed link by link. A thread may be on two pages if the list changes meanwhile.
+   *
+   * `onPage` is told after each page how many have come, and of how many (as far as is known: a
+   * list that grows meanwhile has more).
    */
   async listNotifications({
     all = false,
     maxPages = 40,
     slot = slots(READS_AT_ONCE),
+    onPage,
   }: {
     all?: boolean;
     maxPages?: number;
     slot?: Slots;
+    onPage?: (done: number, total: number) => void;
   } = {}): Promise<{ items: Thread[]; truncated: boolean }> {
     const firstUrl = `/notifications?all=${all}&per_page=${PER_PAGE}`;
     const pages = this.#lists.get(all) ?? new Map<string, CachedPage>();
     this.#lists.set(all, pages);
     const asked = new Set<string>();
-    const get = (url: string) => {
+    let done = 0;
+    let expected = 1;
+    const get = async (url: string) => {
       asked.add(url);
-      return slot(() => this.#listPage(pages, url, url === firstUrl), true);
+      const page = await slot(() => this.#listPage(pages, url, url === firstUrl), true);
+      if (url === firstUrl) expected = Math.min(Math.max(page.last, page.next ? 2 : 1), maxPages);
+      onPage?.(++done, Math.max(expected, asked.size));
+      return page;
     };
 
     const first = await get(firstUrl);

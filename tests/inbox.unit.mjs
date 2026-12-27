@@ -148,3 +148,21 @@ test('the list fails: kept threads still waiting for their turn are not asked fo
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.ok(sent.length < 30, `${sent.length} requests`);
 });
+
+test('progress counts the pages and the kept threads, from the first page on, and reaches the total', async () => {
+  failing.set(threadPath(opened), 404);
+  failing.set(threadPath(other), 502); // one that fails is over too
+  const told = [];
+  await fetchInbox(gh, DONE, kept(opened, other), page(other), (...p) => told.push(p));
+  assert.ok(told.length > 0);
+  assert.ok(told.every(([done, total], i) => total === 3 && done >= 1 && (!i || done > told[i - 1][0])));
+  assert.deepEqual(told.at(-1), [3, 3]);
+});
+
+test('no progress is told once the list has failed', async () => {
+  failing.set('/notifications?all=false&per_page=50', 502);
+  const told = [];
+  await assert.rejects(fetchInbox(gh, DONE, kept(opened, other), page(), (...p) => told.push(p)));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(told, []);
+});
