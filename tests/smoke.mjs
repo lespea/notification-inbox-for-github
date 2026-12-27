@@ -2004,7 +2004,11 @@ if (fake) {
   );
   await press('j');
   await refresh();
-  step('...and a later refresh leaves the focus where it was moved to', $('[data-focused]') === rows()[1]);
+  step('...and a later refresh goes back to the top row', $('[data-focused]') === rows()[0]);
+  const refreshed = refresh(); // sent, not answered yet
+  await press('j');
+  await refreshed;
+  step('...unless the focus was moved on while it loaded', $('[data-focused]') === rows()[1]);
 }
 
 step(

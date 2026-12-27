@@ -118,7 +118,7 @@
     z: focusedGroup((r) => inbox.toggleCollapse(r)),
     Z: () => inbox.collapsed.clear(),
     '/': () => filterEl?.focus(),
-    '.': () => inbox.load(true),
+    '.': () => inbox.refresh(),
     '?': () => help.open(),
     // The peek first: a second Esc then clears the selection.
     Escape: () => {
@@ -260,7 +260,7 @@
         Show read
       </label>
     {/if}
-    <button type="button" class="icon-btn border-line bg-canvas" title="Refresh (.)" onclick={() => inbox.load(true)}>
+    <button type="button" class="icon-btn border-line bg-canvas" title="Refresh (.)" onclick={() => inbox.refresh()}>
       <Sync class="size-4 {inbox.loading ? 'animate-spin' : ''}" />
     </button>
     <span class="text-xs text-muted">{inbox.status}</span>
@@ -293,7 +293,7 @@
     {#if inbox.notice.retry}
       <!-- The button stays put while it runs (a focused one that went away would drop the focus). -->
       <span class="ml-1 inline-flex flex-wrap items-center gap-3">
-        <button type="button" class="btn btn-sm" onclick={() => inbox.load(true)}
+        <button type="button" class="btn btn-sm" onclick={() => inbox.refresh()}
           >{inbox.loading ? 'Trying again…' : 'Try again'}</button
         >
         <a href="https://github.com/notifications?native=1" title="GitHub's own page (this tab then stays on it)"

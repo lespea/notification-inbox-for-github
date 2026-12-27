@@ -1,4 +1,5 @@
 // All inbox state and actions. Components read from and call into the `inbox` singleton.
+import { tick } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { browser } from 'wxt/browser';
 import { ApiError, type GitHub, pollDue, runPool } from './api';
@@ -363,6 +364,20 @@ class Inbox {
     if (!host().visible()) this.load(false);
   }
 
+  /** The top row a refresh() in flight put the focus on; null if none is, or there was no row. */
+  #refreshTop: string | null = null;
+
+  /**
+   * The refresh you ask for: back to the top at once, and on the top row of the new list when it
+   * comes, unless you have moved on from there meanwhile.
+   */
+  refresh() {
+    this.#refreshTop = this.nav[0] ?? null;
+    if (this.#refreshTop) this.setFocus(this.#refreshTop, false);
+    host().scrollToTop();
+    return this.load(true);
+  }
+
   /**
    * full=true replaces the list with what the server says. full=false (auto-refresh) adds and
    * updates items but keeps rows you marked read in place, and the focused row where it is with
@@ -387,6 +402,7 @@ class Inbox {
       }
     } finally {
       this.#queued = null;
+      this.#refreshTop = null;
       this.loading = false;
     }
     // Details (state, author) fill in after the spinner stops. A load that starts meanwhile is
@@ -445,7 +461,10 @@ class Inbox {
       recorder.seen(Object.values(next), (n) => this.infoFor(n));
       // The focused row, or the one that takes over if it is gone: picked in the order on screen
       // now, not the refreshed one, where the same position may be a row of another repo.
-      const focus = this.#focusAfterRemoving(Object.keys(this.items).filter((id) => !(id in next)));
+      // After a refresh() you stayed at the top of: none, so that the new top row is picked below.
+      const toTop = full && this.#refreshTop !== null && this.focusId === this.#refreshTop;
+      const stayAtTop = toTop && rowOnScreen(this.#refreshTop as string);
+      const focus = toTop ? null : this.#focusAfterRemoving(Object.keys(this.items).filter((id) => !(id in next)));
       if (focus) keepRowInPlace(focus);
       this.truncated = truncated;
       if (full) {
@@ -456,6 +475,7 @@ class Inbox {
       for (const id of this.selected) if (!(id in next)) this.selected.delete(id);
       this.focusId = focus && focus in next ? focus : null;
       this.#focusTop();
+      if (stayAtTop) tick().then(() => host().scrollToTop());
       this.#focusShown(); // sorted by date again, it may be behind "show more"
       this.lastFetch = Date.now();
       this.notice = this.#partialNotice(

@@ -1440,6 +1440,26 @@ if (netFake) {
     `${was.scroll} -> ${now.scroll}, ${now.repos.indexOf('place/partly')}`,
   );
 
+  // The refresh you ask for goes to the top, wherever the focus and the page were.
+  for (let i = 0; i < 12; i++) await key('J');
+  was = await place();
+  const [top] = arrive('refreshed', 1, -MIN);
+  await key('.');
+  await until(rowSel(top), 10_000);
+  await wait(200);
+  now = await place();
+  step(
+    '. goes to the top of the page, on the top row of the new list',
+    was.scroll > 0 && now.scroll === 0 && now.id === top && now.repos[0] === 'place/refreshed',
+    `${was.scroll} -> ${now.scroll}, ${now.active}`,
+  );
+  await key('e');
+  await until(`!document.querySelector('[data-row="${top}"]')`, 3000);
+  // Back to that older thread, whose repo the refresh sorted by its date.
+  byId(older).updated_at = new Date().toISOString();
+  await key('.');
+  await until(`document.querySelector('[data-focused]')?.dataset.row === '${older}'`, 10_000);
+
   // Collapsed repos between the one cleared and the next open one.
   await evaluate(
     `([...document.querySelectorAll('section[data-repo] > header > button:first-child')].slice(1, -1).forEach((b) => b.click()), true)`,
