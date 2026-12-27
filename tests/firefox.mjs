@@ -2146,11 +2146,11 @@ if (netFake) {
     )) && docsFor() === docs + 1,
   );
   await load(other, 'https://github.com/octo/other');
+  docs = docsFor(); // before it is set off: the reload may be under way by the time this returns
   await evaluateIn(
     other,
     `(window.__old = true, history.pushState({}, '', '/notifications'), dispatchEvent(new PopStateEvent('popstate')), true)`,
   );
-  docs = docsFor();
   step(
     'arriving on /notifications in a document without the inbox script reloads into the inbox, once',
     (await untilIn(other, `!window.__old && !!${SHADOW}?.querySelector('[data-row]')`, 10_000)) &&
