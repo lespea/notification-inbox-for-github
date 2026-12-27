@@ -3,6 +3,22 @@
 What changed for users in each version. `just release` drafts each new section from the commits
 since the last release (see AGENTS.md); AMO and Firefox's update details show the same text.
 
+## 0.5.0 - 2026-12-27
+
+### New
+
+- GitHub Releases include the Mozilla-signed .xpi
+- Firefox shows each version's release notes on update
+- Refresh goes back to the top of the list
+
+### Fixed
+
+- Clearing notifications no longer jumps to a repo far down the list
+
+### Faster
+
+- The inbox loads faster when you have a lot of notifications
+
 ## 0.4.0 - 2026-12-21
 
 ### New
