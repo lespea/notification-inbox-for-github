@@ -1,5 +1,5 @@
 // What "the inbox" is, per workflow.
-import { ApiError, type GitHub, runPool } from './api.ts';
+import { ApiError, type GitHub, READS_AT_ONCE, runPool, slots } from './api.ts';
 import type { OpenedMap, Settings } from './settings';
 import type { Thread } from './types';
 
@@ -28,29 +28,42 @@ export async function fetchInbox(
 ): Promise<InboxFetch> {
   // Read workflow: unread threads, optionally with the read ones. Done workflow: unread threads.
   const showRead = settings.workflow === 'read' && settings.showRead;
-  const { items, truncated } = await gh.listNotifications({ all: showRead, maxPages: showRead ? 10 : 40 });
+  const slot = slots(READS_AT_ONCE);
+  const listing = gh.listNotifications({ all: showRead, maxPages: showRead ? 10 : 40, slot });
 
   // Plus the threads the inbox keeps listing until they are marked done (`kept`): in the done
   // workflow the ones opened from it, and in both workflows the restored ones. GitHub marked them
   // read, so they're not in the unread list. That is one request per kept thread on every refresh;
   // getThread() makes them conditional, so the unchanged ones come back 304 from the client's cache
-  // and don't use up the rate limit.
-  const have = new Set(items.map((n) => n.id));
-  const missing = Object.keys(kept).filter((id) => !have.has(id));
-  const gone: string[] = [];
-  const extra: Thread[] = [];
-  const unanswered = await runPool(
-    missing,
-    async (id) => {
-      try {
-        extra.push(await gh.getThread(id));
-      } catch (e) {
-        if (e instanceof ApiError && (e.status === 404 || e.status === 410)) gone.push(id);
-        else throw e; // runPool() logs it and returns the id
-      }
-    },
-    6,
+  // and don't use up the rate limit. They are asked for while the list is still coming, behind its
+  // pages; the few that turn out to be in it (something new happened in them) are left to it.
+  let have: Set<string> | null = null;
+  let stopped = false;
+  const threads = new Map<string, Thread>();
+  const goneIds = new Set<string>();
+  const asking = runPool(
+    Object.keys(kept),
+    (id) =>
+      slot(async () => {
+        if (stopped || have?.has(id)) return;
+        try {
+          threads.set(id, await gh.getThread(id));
+        } catch (e) {
+          if (e instanceof ApiError && (e.status === 404 || e.status === 410)) goneIds.add(id);
+          else throw e; // runPool() logs it and returns the id
+        }
+      }),
+    READS_AT_ONCE,
   );
+  const { items, truncated } = await listing.catch((e) => {
+    stopped = true; // no list, no inbox: the rest isn't asked for
+    throw e;
+  });
+  const listedIds = new Set(items.map((n) => n.id));
+  have = listedIds;
+  const unanswered = (await asking).filter((id) => !listedIds.has(id));
+  const gone = [...goneIds].filter((id) => !listedIds.has(id));
+  const extra = [...threads].filter(([id]) => !listedIds.has(id)).map(([, n]) => n);
 
   const lost = new Set<string>();
   for (const id of unanswered) {

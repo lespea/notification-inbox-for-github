@@ -539,6 +539,54 @@ test('listNotifications() asks for a full last page afresh: a 304 could not say 
   assert.deepEqual(sentEtags(), [undefined, undefined, undefined, 'W/"full"', 'W/"p2"']);
 });
 
+/** GitHub's list of `count()` threads, answered after a moment; what was asked for, and how many at once. */
+function slowList(t, count) {
+  const seen = { pages: [], most: 0 };
+  let running = 0;
+  const real = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = real;
+  });
+  globalThis.fetch = async (url) => {
+    const page = Number(new URL(url).searchParams.get('page') ?? 1);
+    seen.pages.push(page);
+    seen.most = Math.max(seen.most, ++running);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    running--;
+    const last = Math.ceil(count() / 50);
+    const to = (n, rel) => `<${LIST}&page=${n}>; rel="${rel}"`;
+    const items = Array.from({ length: count() }, (_, i) => ({ id: String(i) })).slice((page - 1) * 50, page * 50);
+    return json(items, 200, page < last ? { Link: `${to(page + 1, 'next')}, ${to(last, 'last')}` } : {});
+  };
+  return seen;
+}
+
+test('listNotifications() asks for the pages after the first side by side, a few at a time, and keeps their order', async (t) => {
+  const seen = slowList(t, () => 520);
+  const { items, truncated } = await new GitHub(TOKEN).listNotifications();
+  assert.deepEqual(
+    items.map((n) => n.id),
+    Array.from({ length: 520 }, (_, i) => String(i)),
+  );
+  assert.equal(truncated, false);
+  assert.deepEqual(
+    [...seen.pages].sort((a, b) => a - b),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  );
+  assert.equal(seen.most, 6);
+});
+
+test('listNotifications(): a page limit holds side by side, and a list that grows meanwhile is followed', async (t) => {
+  let count = 520;
+  const seen = slowList(t, () => (seen.pages.length > 1 ? count : 520));
+  const cut = await new GitHub(TOKEN).listNotifications({ maxPages: 4 });
+  assert.deepEqual([cut.items.length, cut.truncated, seen.pages.length], [200, true, 4]);
+  seen.pages.length = 0;
+  count = 600;
+  const grown = await new GitHub(TOKEN).listNotifications();
+  assert.deepEqual([grown.items.length, grown.truncated, seen.pages.length], [600, false, 12]);
+});
+
 test('the list cache is per list and per client, and a page limit still truncates', async () => {
   replies.push(
     json([{ id: '1' }], 200, { ETag: 'W/"unread"', ...nextLink(`${LIST}&page=2`) }),

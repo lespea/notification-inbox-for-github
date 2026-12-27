@@ -167,6 +167,38 @@ interface CachedPage {
   next: string | null;
   /** It held PER_PAGE threads. */
   full: boolean;
+  /** First page only: how many pages the list had (1 if that isn't known). */
+  last: number;
+}
+
+/** Runs a task once fewer than the limit are running; `first`: ahead of those already waiting. */
+export type Slots = <T>(task: () => Promise<T>, first?: boolean) => Promise<T>;
+
+/** At most `limit` tasks at a time, over everything that is given the same Slots. */
+export function slots(limit: number): Slots {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async (task, first = false) => {
+    // A task that ends hands its slot straight to the next one, so `running` stays as it is.
+    if (running >= limit) await new Promise<void>((go) => (first ? waiting.unshift(go) : waiting.push(go)));
+    else running++;
+    try {
+      return await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+
+/** How many requests that only read are sent at a time when loading the inbox. */
+export const READS_AT_ONCE = 6;
+
+/** The number of the page a Link header URL names; 1 if there is none. */
+function pageNumber(url: string | null): number {
+  const n = Number(url ? new URL(url, API).searchParams.get('page') : 1);
+  return Number.isInteger(n) && n > 0 ? n : 1;
 }
 
 /**
@@ -358,42 +390,80 @@ export class GitHub {
    * same. GitHub does not honour If-Modified-Since here, whatever its documentation says; ETags it
    * does. An ETag covers the body only, so each page has to be asked for: an unchanged first page
    * says nothing about the second. Threads are fresh objects on every call.
+   *
+   * The first page says how many there are, so the others are asked for side by side, in `slot`s.
+   * Whatever follows the last of them (the list grew, or the first page didn't say) is then
+   * followed link by link. A thread may be on two pages if the list changes meanwhile.
    */
-  async listNotifications({ all = false, maxPages = 40 } = {}): Promise<{ items: Thread[]; truncated: boolean }> {
-    let url: string | null = `/notifications?all=${all}&per_page=${PER_PAGE}`;
+  async listNotifications({
+    all = false,
+    maxPages = 40,
+    slot = slots(READS_AT_ONCE),
+  }: {
+    all?: boolean;
+    maxPages?: number;
+    slot?: Slots;
+  } = {}): Promise<{ items: Thread[]; truncated: boolean }> {
+    const firstUrl = `/notifications?all=${all}&per_page=${PER_PAGE}`;
     const pages = this.#lists.get(all) ?? new Map<string, CachedPage>();
     this.#lists.set(all, pages);
     const asked = new Set<string>();
-    const items: Thread[] = [];
-    while (url) {
-      if (asked.size >= maxPages) return { items, truncated: true };
-      const cached = pages.get(url);
-      // A full last page is asked for afresh: a 304 has no Link header, so it couldn't say that
-      // another page follows it now.
-      const etag = cached && (cached.next || !cached.full) ? cached.etag : null;
-      const sentAt = Date.now();
-      const res = await this.req('GET', url, undefined, etag ? { 'If-None-Match': etag } : undefined);
-      if (!asked.size) this.#polled(res, sentAt);
+    const get = (url: string) => {
       asked.add(url);
-      let next: string | null;
-      if (res.status === 304 && cached) {
-        items.push(...(JSON.parse(cached.json) as Thread[]));
-        next = cached.next;
-      } else {
-        const json = await res.text();
-        const page = JSON.parse(json) as Thread[];
-        items.push(...page);
-        // From response data: req() refuses it unless it is an api.github.com URL.
-        next = linkRel(res.headers.get('Link'), 'next');
-        const tag = res.headers.get('ETag');
-        if (tag) pages.set(url, { etag: tag, json, next, full: page.length >= PER_PAGE });
-        else pages.delete(url);
+      return slot(() => this.#listPage(pages, url, url === firstUrl), true);
+    };
+
+    const first = await get(firstUrl);
+    const got = [first];
+    const second = first.next;
+    if (second && pageNumber(second) === 2) {
+      const urls: string[] = [];
+      for (let n = 2; n <= Math.min(first.last, maxPages); n++) {
+        urls.push(second.replace(/([?&]page=)2(?=&|$)/, `$1${n}`));
       }
-      url = next;
+      got.push(...(await Promise.all(urls.map(get))));
     }
+    let next = got[got.length - 1].next;
+    while (next && !asked.has(next)) {
+      if (asked.size >= maxPages) return { items: got.flatMap((p) => p.items), truncated: true };
+      const page = await get(next);
+      got.push(page);
+      next = page.next;
+    }
+    // For a 304 of the first page, which can't say it: how many there turned out to be.
+    const cached = pages.get(firstUrl);
+    if (cached) cached.last = Math.max(1, got.findLastIndex((p) => p.items.length > 0) + 1);
     // The list got shorter: its last pages are gone.
     for (const key of pages.keys()) if (!asked.has(key)) pages.delete(key);
-    return { items, truncated: false };
+    return { items: got.flatMap((p) => p.items), truncated: false };
+  }
+
+  /** One page of a list, from `pages` if GitHub says that it is the same. */
+  async #listPage(
+    pages: Map<string, CachedPage>,
+    url: string,
+    isFirst: boolean,
+  ): Promise<{ items: Thread[]; next: string | null; last: number }> {
+    const cached = pages.get(url);
+    // A full last page is asked for afresh: a 304 has no Link header, so it couldn't say that
+    // another page follows it now.
+    const etag = cached && (cached.next || !cached.full) ? cached.etag : null;
+    const sentAt = Date.now();
+    const res = await this.req('GET', url, undefined, etag ? { 'If-None-Match': etag } : undefined);
+    if (isFirst) this.#polled(res, sentAt);
+    if (res.status === 304 && cached) {
+      return { items: JSON.parse(cached.json) as Thread[], next: cached.next, last: cached.last };
+    }
+    const json = await res.text();
+    const items = JSON.parse(json) as Thread[];
+    const link = res.headers.get('Link');
+    // From response data: req() refuses it unless it is an api.github.com URL.
+    const next = linkRel(link, 'next');
+    const last = pageNumber(linkRel(link, 'last'));
+    const tag = res.headers.get('ETag');
+    if (tag) pages.set(url, { etag: tag, json, next, full: items.length >= PER_PAGE, last });
+    else pages.delete(url);
+    return { items, next, last };
   }
 
   /**

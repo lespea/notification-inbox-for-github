@@ -130,3 +130,21 @@ test('the unread list failing still fails the whole fetch', async () => {
   failing.set('/notifications?all=false&per_page=50', 502);
   await assert.rejects(fetchInbox(gh, DONE, kept(opened), page(opened)), { status: 502 });
 });
+
+test('kept threads are asked for while the list is coming; one that is in the list is taken from there', async () => {
+  opened.unread = true; // something new happened in it
+  failing.set(threadPath(opened), 404); // whatever its own request says
+  const r = await fetchInbox(gh, DONE, kept(opened, other));
+  assert.equal(r.items.filter((n) => n.id === opened.id).length, 1);
+  assert.equal(find(r, opened).unread, true);
+  assert.ok(find(r, other));
+  assert.deepEqual([r.gone, r.failed], [[], []]);
+});
+
+test('the list fails: kept threads still waiting for their turn are not asked for', async () => {
+  failing.set('/notifications?all=false&per_page=50', 502);
+  const many = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [String(70_000 + i), Date.now()]));
+  await assert.rejects(fetchInbox(gh, DONE, many), { status: 502 });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(sent.length < 30, `${sent.length} requests`);
+});
