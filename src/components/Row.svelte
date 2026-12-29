@@ -24,14 +24,12 @@
 
   const id = $derived(n.id);
   const arrived = $derived(inbox.arrived.has(id));
-  /** How much is left to see of the mark of a row that has just come in: 1 to 0. */
-  const mark = $derived(arrived ? inbox.arrivedMark(id) : 0);
 
   /**
-   * The mark fades only while the row can be seen. By a timer, not a CSS animation: that starts
-   * over whenever the row is moved in the page, as a refresh does.
+   * The bar of a row that has just come in drains only while the row can be seen. By a timer, not a
+   * CSS animation: that starts over whenever the row is moved in the page, as a refresh does.
    */
-  function fade(el: HTMLElement) {
+  function drain(el: HTMLElement) {
     if (!arrived) return;
     let timer: ReturnType<typeof setInterval> | undefined;
     const stop = whileSeen(el, (seen) => {
@@ -89,14 +87,20 @@
   data-unread={n.unread || undefined}
   data-selected={selected || undefined}
   data-focused={focused || undefined}
-  class="group/row relative isolate scroll-mt-[calc(var(--header-h,53px)+3.5rem)] cursor-pointer border-t border-line py-1.5 pr-2.5 pl-5 first:border-t-0 hover:bg-hover
+  class="group/row scroll-mt-[calc(var(--header-h,53px)+3.5rem)] cursor-pointer border-t border-line py-1.5 pr-2.5 pl-5 first:border-t-0 hover:bg-hover
     {selected ? 'bg-sel hover:bg-sel' : ''} {focused ? 'row-focused' : ''}"
   onclick={onRowClick}
   onauxclick={onRowAux}
   onmousedown={onRowMouseDown}
 >
   <!-- The row proper; the peek opens below it, inside the same <li>. -->
-  <div {@attach fade} class="relative flex items-center gap-2.5">
+  <div {@attach drain} class="relative flex items-center gap-2.5">
+  {#if arrived}
+    <!-- Between the row's edge and the unread dot. -->
+    <span class="just-in-bar" aria-hidden="true">
+      <span data-arrived-bar style:height="{inbox.arrivedLeft(id) * 100}%"></span>
+    </span>
+  {/if}
   {#if n.unread}
     <!-- In the <li>'s left padding (pl-5), 8px from its edge. -->
     <span class="absolute top-1/2 -left-3 size-1.5 -translate-y-1/2 rounded-full bg-accent" aria-label="unread"></span>
@@ -125,7 +129,7 @@
         <span
           data-arrived
           class="just-in-pill"
-          title="Came in, or has new activity, while you were on this list. Until this fades, clearing the whole repo or list leaves it the first time."
+          title="Came in, or has new activity, while you were on this list. Until the green bar runs out, clearing the whole repo or list leaves it the first time."
           >just in</span
         >
       {/if}
@@ -183,7 +187,4 @@
   </div>
   </div>
   {#if peeking}<Peek {n} />{/if}
-  {#if arrived}
-    <span class="just-in-glow" data-arrived-glow style:opacity={mark}></span>
-  {/if}
 </li>

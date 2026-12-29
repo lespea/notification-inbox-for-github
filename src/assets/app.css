@@ -150,19 +150,17 @@
   .row-focused {
     @apply bg-focus shadow-[inset_6px_0_0_var(--gh-accent),inset_0_0_0_2px_var(--gh-accent)];
   }
-  /* A row that has just come in: an edge, and a tint that trails off, which fade
-     (Row.svelte), and a label that stays readable until they have. */
-  .just-in-glow {
-    transition: opacity 250ms linear; /* it is set a few times a second */
-    @apply pointer-events-none absolute inset-0 -z-10 shadow-[inset_4px_0_0_var(--gh-new)];
-    background-image: linear-gradient(
-      to right,
-      color-mix(in srgb, var(--gh-new) 38%, transparent),
-      color-mix(in srgb, var(--gh-new) 10%, transparent)
-    );
+  /* A row that has just come in: a bar at its left end that drains (Row.svelte) until the row
+     counts as any other, in a faint track that shows how much of it is gone, and a label. */
+  .just-in-bar {
+    @apply pointer-events-none absolute inset-y-0 -left-4.5 w-1 overflow-hidden rounded-full bg-new/20;
+  }
+  .just-in-bar > span {
+    transition: height 250ms linear; /* it is set a few times a second */
+    @apply absolute inset-x-0 bottom-0 rounded-full bg-new;
   }
   .just-in-pill {
-    @apply rounded-full bg-new px-1.5 font-semibold text-canvas;
+    @apply rounded-full bg-new/8 px-1.5 font-semibold text-new;
   }
   /* The load bar until it is known how much there is to load. Standing still if motion is unwanted. */
   .load-bar-moving {

@@ -2136,6 +2136,9 @@ if (fake) {
   step('new activity in a listed thread marks it', marked() === ids(e), marked());
   await press('j');
   step('...until the focus is on it', !!row(e).dataset.focused && !marked(), marked());
+  Object.assign(e, { updated_at: new Date(at + 30_050).toISOString() });
+  await autoRefresh();
+  step('...and more of it does not mark the focused row', !!row(e).dataset.focused && !marked(), marked());
 
   // What comes in while the inbox is hidden is not marked, whether the hidden tab loads it or the
   // load on coming back does.

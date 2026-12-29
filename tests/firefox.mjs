@@ -1504,7 +1504,7 @@ if (netFake) {
   );
   await until(`!document.querySelector('[data-saving]')`, 5000);
 
-  // What comes in while you are looking is marked, and the mark fades while the row can be seen.
+  // What comes in while you are looking is marked, and its bar drains while the row can be seen.
   for (const t of mine) t.done = true;
   const [calm] = arrive('calm', 2, 0);
   await goExt('options.html');
@@ -1514,19 +1514,21 @@ if (netFake) {
   const [hot] = arrive('calm', 1, -MIN);
   for (let i = 0; i < 20; i++) arrive(`tall-${i}`, 2, (i + 60) * MIN);
   await refreshInFront(hot);
-  const glow = `document.querySelector('[data-row="${hot}"] [data-arrived-glow]')`;
-  const opacity = async () => Number(await evaluate(`${glow} ? getComputedStyle(${glow}).opacity : 0`));
-  /** Whether the mark gets fainter within `ms`. */
-  const fades = async (ms = 3000) => {
-    const before = await opacity();
+  const bar = `document.querySelector('[data-row="${hot}"] [data-arrived-bar]')`;
+  /** How much of the bar is left: 1 to 0. */
+  const level = async () =>
+    Number(await evaluate(`${bar} ? ${bar}.offsetHeight / ${bar}.parentElement.offsetHeight : 0`));
+  /** Whether the bar gets shorter within `ms`. */
+  const drains = async (ms = 3000) => {
+    const before = await level();
     for (const end = Date.now() + ms; Date.now() < end; await wait(100)) {
-      if ((await opacity()) < before - 0.02) return true;
+      if ((await level()) < before - 0.02) return true;
     }
     return false;
   };
   const stopped = async () => {
     await wait(400); // the last step's transition
-    return !(await fades(1200));
+    return !(await drains(1200));
   };
   const seeAs = (state) =>
     evaluate(
@@ -1535,10 +1537,10 @@ if (netFake) {
   // It came in above what was on the screen.
   await evaluate(`(scrollTo(0, 0), true)`);
   await wait(200);
-  step('a row that comes in is marked, and the mark is fading', await fades());
+  step('a row that comes in is marked, and its bar is draining', await drains());
   console.log(`  screenshot: ${await screenshot('just-in')}`);
   await evaluate(`(scrollTo(0, document.body.scrollHeight), true)`);
-  step('scrolled away from it, its mark stops fading', await stopped());
+  step('scrolled away from it, its bar stops draining', await stopped());
   step(
     '...and a button says that it is above',
     await until(`document.querySelector('[data-new-above]')?.textContent.trim().endsWith('new above')`, 3000),
@@ -1546,20 +1548,20 @@ if (netFake) {
   );
   console.log(`  screenshot: ${await screenshot('new-above')}`);
   await evaluate(`(document.querySelector('[data-new-above]').click(), true)`);
-  step('...and goes there', (await fades()) && (await until(`!document.querySelector('[data-new-above]')`, 3000)));
+  step('...and goes there', (await drains()) && (await until(`!document.querySelector('[data-new-above]')`, 3000)));
   await seeAs('hidden');
   step('...not while the tab is hidden', await stopped());
   await seeAs('visible');
   await evaluate(`(delete document.visibilityState, true)`);
-  step('...and again when it is back in front', await fades());
+  step('...and again when it is back in front', await drains());
   // A refresh moves cards about in the page, which must not start it over.
-  const left = await opacity();
+  const left = await level();
   await evaluate(
-    `(() => { const card = ${glow}.closest('section'); const next = card.nextSibling; card.remove(); next.before(card); return true; })()`,
+    `(() => { const card = ${bar}.closest('section'); const next = card.nextSibling; card.remove(); next.before(card); return true; })()`,
   );
   await wait(400);
-  step('moved in the page, it goes on from where it was', (await opacity()) <= left, `${left} -> ${await opacity()}`);
-  step('faded away, it is no longer just in', await until(`!${glow}`, 25_000));
+  step('moved in the page, it goes on from where it was', (await level()) <= left, `${left} -> ${await level()}`);
+  step('run out, it is no longer just in', await until(`!${bar}`, 25_000));
   await evaluate(`(scrollTo(0, 0), true)`); // E needs the focused row, above it, on the screen
   await wait(200);
   await key('E');

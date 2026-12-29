@@ -68,11 +68,8 @@ const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.s
  */
 export const ASK_ALL_DONE_OVER = 25;
 
-/** How long the mark of a row that has just come in takes to fade, while the row can be seen. */
-const ARRIVED_FADE_MS = 10_000;
-/** ...of which this, at the end, takes it from still easy to see (this opacity) to gone. */
-const ARRIVED_END_MS = 500;
-const ARRIVED_END_OPACITY = 0.4;
+/** How long a row that has just come in is marked as such, while the row can be seen. */
+const ARRIVED_MS = 10_000;
 
 /** What a repo's place in the list goes by: its newest timestamp, or how many threads it has. */
 type Place = { newest: string; count: number };
@@ -132,9 +129,9 @@ class Inbox {
    * Threads an automatic refresh added to the list you were looking at, or found new activity in.
    * Not what came in while the inbox was hidden: you see that list afresh when you come back.
    * They are marked as such, and what clears a whole repo or list (E, A, R, Mark all read) leaves
-   * them the first time: you may not have noticed them. Until the mark has faded, which takes a
+   * them the first time: you may not have noticed them. Until the mark has run out, which takes a
    * while of the row being on the screen (Row.svelte), or the focus has been on the row, or comes
-   * to or leaves its repo, or a full refresh.
+   * to or leaves its repo, or a full refresh. The focused row never is: that is where you are.
    */
   arrived = new SvelteSet<string>();
   /** Thread id -> for how long the row has been seen since it arrived (ms). */
@@ -303,7 +300,7 @@ class Inbox {
     this.settings.sort = sort;
     this.#sortAfresh();
     // Not setFocus(): you haven't been through the rows that have just come in, so they stay marked.
-    this.focusId = this.nav[0] ?? null;
+    this.#focusOn(this.nav[0] ?? null);
     host().scrollToTop();
     if (changed) return setSettings({ sort });
   }
@@ -323,7 +320,7 @@ class Inbox {
     const onTop = !this.#leading.ids.length && this.focusId !== null && this.focusId === this.nav[0];
     if (!onTop) keepInPlace(this.focusId);
     this.#updates = next;
-    if (onTop) this.focusId = this.nav[0];
+    if (onTop) this.#focusOn(this.nav[0]);
     else this.#focusShown();
   }
 
@@ -584,7 +581,7 @@ class Inbox {
       this.#noteArrived(next, full);
       this.items = next;
       for (const id of this.selected) if (!(id in next)) this.selected.delete(id);
-      this.focusId = focus && focus in next ? focus : null;
+      this.#focusOn(focus && focus in next ? focus : null);
       this.#focusTop();
       if (stayAtTop) tick().then(() => host().scrollToTop());
       this.#focusShown(); // sorted again, it may be behind "show more"
@@ -762,25 +759,25 @@ class Inbox {
 
   setFocus(id: string | null, scroll = true) {
     this.#noticeArrived(this.focusId, id);
-    this.focusId = id;
+    this.#focusOn(id);
     if (scroll && id) scrollToRow(id);
   }
 
-  /**
-   * The opacity of the mark of a row that has just come in: 1 to 0. It doesn't fade evenly into
-   * nothing: as long as the row counts as just in, the mark can be seen, and then it goes quickly.
-   */
-  arrivedMark(id: string): number {
-    const left = ARRIVED_FADE_MS - (this.#arrivedSeen.get(id) ?? 0);
-    if (left <= ARRIVED_END_MS) return Math.max(0, (left / ARRIVED_END_MS) * ARRIVED_END_OPACITY);
-    const slow = (left - ARRIVED_END_MS) / (ARRIVED_FADE_MS - ARRIVED_END_MS);
-    return ARRIVED_END_OPACITY + slow * (1 - ARRIVED_END_OPACITY);
+  /** Put the focus there without having gone there: of what has just come in, only that row counts as seen. */
+  #focusOn(id: string | null) {
+    this.focusId = id;
+    if (id) this.arrived.delete(id);
   }
 
-  /** The row was seen for `ms` more. Once its mark has faded away, it is a row like any other. */
+  /** How much is left of the time a row counts as having just come in: 1 to 0. */
+  arrivedLeft(id: string): number {
+    return Math.max(0, 1 - (this.#arrivedSeen.get(id) ?? 0) / ARRIVED_MS);
+  }
+
+  /** The row was seen for `ms` more. Once its time has run out, it is a row like any other. */
   arrivedSeen(id: string, ms: number) {
     this.#arrivedSeen.set(id, (this.#arrivedSeen.get(id) ?? 0) + ms);
-    if (this.arrivedMark(id) > 0) return;
+    if (this.arrivedLeft(id) > 0) return;
     this.arrived.delete(id);
     this.#arrivedSeen.delete(id);
   }
@@ -1416,7 +1413,7 @@ class Inbox {
     this.collapsed.add(repo);
     if (focusedRepo === repo) {
       const next = this.groups.slice(idx + 1).find((g) => this.shown(g).length);
-      this.focusId = next ? this.shown(next)[0].id : null;
+      this.#focusOn(next ? this.shown(next)[0].id : null);
     }
   }
 
