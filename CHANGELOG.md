@@ -3,6 +3,14 @@
 What changed for users in each version. `just release` drafts each new section from the commits
 since the last release (see AGENTS.md); AMO and Firefox's update details show the same text.
 
+## 0.6.0 - 2026-12-29
+
+### New
+
+- Sort the list by latest activity, repo name or number of updates
+- What just came in is marked "just in", with a small green bar that drains to show how long it
+  still counts as new
+
 ## 0.5.1 - 2026-12-27
 
 ### New
