@@ -26,6 +26,8 @@
   --gh-neutral: #59636e;
   --gh-danger-bg: #ffebe9;
   --gh-danger-fg: #82071e;
+  --gh-new: #d4a72c;
+  --gh-new-fg: #1f2328;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -45,6 +47,8 @@
     --gh-neutral: #9198a1;
     --gh-danger-bg: #3c1618;
     --gh-danger-fg: #ffa198;
+    --gh-new: #d29922;
+    --gh-new-fg: #0d1117;
     color-scheme: dark;
   }
 }
@@ -64,6 +68,8 @@
   --gh-neutral: #9198a1;
   --gh-danger-bg: #3c1618;
   --gh-danger-fg: #ffa198;
+  --gh-new: #d29922;
+  --gh-new-fg: #0d1117;
   color-scheme: dark;
 }
 
@@ -83,6 +89,8 @@
   --color-neutral: var(--gh-neutral);
   --color-danger-bg: var(--gh-danger-bg);
   --color-danger-fg: var(--gh-danger-fg);
+  --color-new: var(--gh-new);
+  --color-new-fg: var(--gh-new-fg);
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   /* One step up from Tailwind's defaults (12/14/16px) for readability. */
@@ -146,6 +154,22 @@
   .row-focused {
     @apply bg-focus shadow-[inset_6px_0_0_var(--gh-accent),inset_0_0_0_2px_var(--gh-accent)];
   }
+  /* A row that has just come in: a bar and a tint behind it, in a color nothing else has. */
+  .just-in-glow {
+    @apply pointer-events-none absolute inset-0 -z-10 shadow-[inset_5px_0_0_var(--gh-new)];
+    background-color: color-mix(in srgb, var(--gh-new) 22%, transparent);
+  }
+  .just-in-pill {
+    @apply rounded-full bg-new px-1.5 font-semibold text-new-fg;
+  }
+  /* What marks such a row fades away, but only while the row is seen (Row.svelte sets data-seen).
+     Once it is gone the row is like any other: the end of the glow's animation ends the mark. */
+  .just-in-fade {
+    animation: just-in-fade 30s linear forwards paused;
+  }
+  [data-seen] .just-in-fade {
+    animation-play-state: running;
+  }
   /* The load bar until it is known how much there is to load. Standing still if motion is unwanted. */
   .load-bar-moving {
     animation: load-bar-moving 1.2s ease-in-out infinite;
@@ -157,6 +181,16 @@
   }
   .field {
     @apply rounded-md border border-line bg-canvas px-2.5 py-1.5 text-fg focus:outline-2 focus:outline-accent;
+  }
+}
+
+@keyframes just-in-fade {
+  from,
+  35% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }
 

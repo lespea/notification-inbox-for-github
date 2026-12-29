@@ -56,3 +56,32 @@ export function keepRowInPlace(id: string) {
     if (!onScreen(after)) after.scrollIntoView({ block: 'nearest' });
   });
 }
+
+/** How much of the window's top the header and the select-all bar cover once the page is scrolled. */
+function coveredTop(): number {
+  const bars = [...host().root.querySelectorAll<HTMLElement>('[data-sticky]')];
+  return bars.reduce((sum, b) => sum + (getComputedStyle(b).position === 'sticky' ? b.offsetHeight : 0), 0);
+}
+
+/**
+ * Tell `fn` whether `el` can be seen, now and whenever that changes: most of it in the window, not
+ * under the header, and the inbox itself visible. Returns the function that stops it.
+ */
+export function whileSeen(el: HTMLElement, fn: (seen: boolean) => void): () => void {
+  let inWindow = false;
+  const update = () => fn(inWindow && host().visible());
+  const observer = new IntersectionObserver(
+    (entries) => {
+      inWindow = entries[entries.length - 1].isIntersecting;
+      update();
+    },
+    { rootMargin: `-${Math.round(coveredTop())}px 0px 0px 0px`, threshold: 0.5 },
+  );
+  observer.observe(el);
+  const off = host().onVisibilityChange(update);
+  return () => {
+    observer.disconnect();
+    off();
+    fn(false);
+  };
+}

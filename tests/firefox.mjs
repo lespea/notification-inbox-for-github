@@ -1476,6 +1476,42 @@ if (netFake) {
   );
   await until(`!document.querySelector('[data-saving]')`, 5000);
 
+  // What comes in while you are looking is marked, and the mark fades while the row can be seen.
+  for (const t of mine) t.done = true;
+  const [calm] = arrive('calm', 2, 0);
+  await goExt('options.html');
+  await goExt('inbox.html');
+  await until(rowSel(calm), 15_000);
+  await until(`!document.querySelector('.animate-spin')`, 10_000);
+  /** An automatic refresh with the inbox in front: the background brings it there and says so. */
+  const refreshInFront = async (id) => {
+    await evaluate(`browser.runtime.sendMessage({ type: 'show-inbox' }).then(() => true)`);
+    return until(rowSel(id), 10_000);
+  };
+  const [hot] = arrive('calm', 1, -MIN);
+  await refreshInFront(hot);
+  const glow = `document.querySelector('[data-row="${hot}"] [data-arrived-glow]')`;
+  const fading = (state) => until(`${glow}?.getAnimations()[0]?.playState === '${state}'`, 3000);
+  const seeAs = (state) =>
+    evaluate(
+      `(Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => '${state}' }), document.dispatchEvent(new Event('visibilitychange')), true)`,
+    );
+  step('a row that comes in is marked, and the mark is fading', await fading('running'));
+  console.log(`  screenshot: ${await screenshot('just-in')}`);
+  await seeAs('hidden');
+  step('...not while the tab is hidden', await fading('paused'));
+  await seeAs('visible');
+  await evaluate(`(delete document.visibilityState, true)`);
+  step('...and again when it is back in front', await fading('running'));
+  await evaluate(`(${glow}.getAnimations()[0].finish(), true)`);
+  step('faded away, it is no longer just in', await until(`!document.querySelector('[data-arrived]')`, 3000));
+  await key('E');
+  step(
+    '...so E clears it with the rest of its repo the first time',
+    await until(`!document.querySelector('[data-repo="place/calm"]')`, 3000),
+  );
+  await until(`!document.querySelector('[data-saving]')`, 5000);
+
   for (const t of mine) netFake.threads.splice(netFake.threads.indexOf(t), 1);
 }
 

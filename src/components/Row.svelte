@@ -6,6 +6,7 @@
   import { activityText } from '../lib/activity';
   import { DIRECT_REASONS, reasonLabel, relTime } from '../lib/format';
   import { inbox } from '../lib/inbox.svelte';
+  import { whileSeen } from '../lib/row-view';
   import type { Thread } from '../lib/types';
   import { subjectNumber } from '../lib/urls';
   import Peek from './Peek.svelte';
@@ -20,6 +21,19 @@
   const peeking = $derived(focused && inbox.peekOpen);
   // How big a pull request is matters while it can still be reviewed, not once it is merged or closed.
   const diff = $derived(info.state === 'open' || info.state === 'draft' ? info.diff : undefined);
+
+  const id = $derived(n.id);
+  /** Just in: when its latest activity was, so that more of it starts the fading over. Else ''. */
+  const arrived = $derived(inbox.arrived.has(id) ? n.updated_at : '');
+  /** The mark of a row that has just come in fades only while the row can be seen. */
+  let seen = $state(false);
+
+  function trackSeen(el: HTMLElement) {
+    if (!arrived) return;
+    return whileSeen(el, (now) => {
+      seen = now;
+    });
+  }
 
   function onTitleClick(e: MouseEvent) {
     if (e.ctrlKey || e.metaKey || e.shiftKey) {
@@ -60,14 +74,15 @@
   data-unread={n.unread || undefined}
   data-selected={selected || undefined}
   data-focused={focused || undefined}
-  class="group/row scroll-mt-[calc(var(--header-h,53px)+3.5rem)] cursor-pointer border-t border-line py-1.5 pr-2.5 pl-5 first:border-t-0 hover:bg-hover
+  data-seen={(arrived && seen) || undefined}
+  class="group/row relative isolate scroll-mt-[calc(var(--header-h,53px)+3.5rem)] cursor-pointer border-t border-line py-1.5 pr-2.5 pl-5 first:border-t-0 hover:bg-hover
     {selected ? 'bg-sel hover:bg-sel' : ''} {focused ? 'row-focused' : ''}"
   onclick={onRowClick}
   onauxclick={onRowAux}
   onmousedown={onRowMouseDown}
 >
   <!-- The row proper; the peek opens below it, inside the same <li>. -->
-  <div class="relative flex items-center gap-2.5">
+  <div {@attach trackSeen} class="relative flex items-center gap-2.5">
   {#if n.unread}
     <!-- In the <li>'s left padding (pl-5), 8px from its edge. -->
     <span class="absolute top-1/2 -left-3 size-1.5 -translate-y-1/2 rounded-full bg-accent" aria-label="unread"></span>
@@ -92,14 +107,16 @@
       onauxclick={onTitleAux}>{n.subject.title}</a
     >
     <div class="flex flex-wrap gap-x-2.5 text-xs text-muted">
-      {#if inbox.arrived.has(n.id)}
-        <span
-          data-arrived
-          class="font-semibold text-accent"
-          title="Came in, or has new activity, while you were on this list. Clearing the whole repo or list leaves it the first time."
-          >just in</span
-        >
-      {/if}
+      {#key arrived}
+        {#if arrived}
+          <span
+            data-arrived
+            class="just-in-pill just-in-fade"
+            title="Came in, or has new activity, while you were on this list. Until this fades, clearing the whole repo or list leaves it the first time."
+            >just in</span
+          >
+        {/if}
+      {/key}
       {#if num}<span>#{num}</span>{/if}
       <span class={DIRECT_REASONS.has(n.reason) ? 'font-semibold text-accent' : ''}>{reasonLabel(n.reason)}</span>
       {#if info.author}<span title="Opened by {info.author}">{info.author}</span>{/if}
@@ -154,4 +171,9 @@
   </div>
   </div>
   {#if peeking}<Peek {n} />{/if}
+  {#key arrived}
+    {#if arrived}
+      <span class="just-in-glow just-in-fade" data-arrived-glow onanimationend={() => inbox.arrivedFaded(id)}></span>
+    {/if}
+  {/key}
 </li>

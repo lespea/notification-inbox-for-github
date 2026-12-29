@@ -32,10 +32,10 @@ A replacement for `github.com/notifications`, built on the GitHub API. Desktop F
   and the settings can make that the default.
 - **Your place is kept**: an automatic refresh leaves the highlighted row where it is and lists what
   is new below it; Refresh (`.`) sorts by date again and goes to the top. What it adds or finds new
-  activity in while you are looking is marked "just in", and clearing the whole repo or list (`E`,
-  `A`, `R`) leaves those rows the first time, so nothing goes that you haven't noticed. Keys that
-  clear the highlighted row or its repo do nothing while that row is off screen: they scroll to it
-  first.
+  activity in while you are looking is marked "just in", in amber. The mark fades over 30 s of the
+  row being on screen; until it is gone, clearing the whole repo or list (`E`, `A`, `R`) leaves the
+  row the first time, so nothing goes that you haven't noticed. Keys that clear the highlighted row
+  or its repo do nothing while that row is off screen: they scroll to it first.
 - **Filters**: chips for reason and type, and a text filter (title, repo, `#123`).
 - **Keyboard**: `?` lists everything. `j`/`k` move (`J`/`K` by repo), `Enter` opens as a click does,
   `Shift+Enter` in front, `o` in a background tab, `e`/`E`/`A` done, `r`/`R` read, `m` unsubscribe,

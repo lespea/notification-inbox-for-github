@@ -13,6 +13,8 @@
   const shown = $derived(inbox.shown(g));
   const hidden = $derived(g.items.length - shown.length);
   const nSel = $derived(g.items.filter((n) => inbox.selected.has(n.id)).length);
+  /** Just come in: those behind "show more" or in a collapsed repo too, which nothing else shows. */
+  const nArrived = $derived(g.items.filter((n) => inbox.arrived.has(n.id)).length);
   /** The focused row is one of those shown here: this is the repo that E and R act on. */
   const active = $derived(shown.some((n) => n.id === inbox.focusId));
   // API data: only a github.com link and an image from GitHub's avatar host are rendered.
@@ -60,6 +62,11 @@
     {:else}
       <span class="pill" title="unread / total">
         {g.unread}{#if g.unread !== g.items.length}<span class="font-normal text-muted"> / {g.items.length}</span>{/if}
+      </span>
+    {/if}
+    {#if nArrived}
+      <span class="just-in-pill text-xs" data-repo-arrived title="Came in, or have new activity, while you were on this list">
+        {nArrived} just in
       </span>
     {/if}
     <span class="flex-1"></span>

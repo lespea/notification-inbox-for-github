@@ -115,8 +115,9 @@ class Inbox {
    * Threads an automatic refresh added to the list you were looking at, or found new activity in.
    * Not what came in while the inbox was hidden: you see that list afresh when you come back.
    * They are marked as such, and what clears a whole repo or list (E, A, R, Mark all read) leaves
-   * them the first time: you may not have noticed them. Until the focus has been on the row, or
-   * comes to or leaves its repo, or a full refresh.
+   * them the first time: you may not have noticed them. Until the mark has faded, which takes a
+   * while of the row being on the screen (Row.svelte), or the focus has been on the row, or comes
+   * to or leaves its repo, or a full refresh.
    */
   arrived = new SvelteSet<string>();
   reasons = new SvelteSet<string>();
@@ -669,6 +670,11 @@ class Inbox {
     this.#noticeArrived(this.focusId, id);
     this.focusId = id;
     if (scroll && id) scrollToRow(id);
+  }
+
+  /** The mark of a row that had just come in has faded away: from now on it is a row like any other. */
+  arrivedFaded(id: string) {
+    this.arrived.delete(id);
   }
 
   /** The focus moves: the rows it leaves and comes to were seen, and in another repo, all of both repos. */
