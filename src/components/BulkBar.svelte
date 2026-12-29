@@ -3,6 +3,17 @@
   import Check from '~icons/octicon/check-16';
   import Read from '~icons/octicon/read-16';
   import { inbox } from '../lib/inbox.svelte';
+  import type { Sort } from '../lib/settings';
+
+  const SORTS: { sort: Sort; label: string; title: string }[] = [
+    { sort: 'latest', label: 'Latest', title: 'Newest activity first' },
+    { sort: 'name', label: 'Name', title: 'Repos from A to Z, newest first in each' },
+    {
+      sort: 'updates',
+      label: 'Updates',
+      title: 'Repos with the most notifications first, and in each what has the most new activity',
+    },
+  ];
 
   // Only what the filters show counts (see inbox.selection).
   const nSel = $derived(inbox.selection.length);
@@ -11,7 +22,7 @@
 </script>
 
 {#if inbox.all.length}
-  <div data-sticky class="sticky top-(--header-h,53px) z-[9] flex items-center gap-2 border-b border-line bg-canvas px-5 py-2 max-md:static max-md:px-3">
+  <div data-sticky class="sticky top-(--header-h,53px) z-[9] flex items-center gap-2 border-b border-line bg-canvas px-5 py-2 max-md:static max-md:flex-wrap max-md:px-3">
     <label class="flex min-w-30 cursor-pointer items-center gap-1.5 text-[0.875rem]">
       <input
         type="checkbox"
@@ -41,6 +52,14 @@
       </button>
     {/if}
     <span class="flex-1"></span>
+    <div class="flex items-center gap-1" role="group" aria-label="Sort by">
+      <span class="mr-0.5 text-xs text-muted">Sort</span>
+      {#each SORTS as { sort, label, title } (sort)}
+        <button type="button" class="chip {inbox.settings.sort === sort ? 'chip-on' : ''}" {title} aria-pressed={inbox.settings.sort === sort} data-sort={sort} onclick={() => inbox.sortBy(sort)}
+          >{label}</button
+        >
+      {/each}
+    </div>
     <button type="button" class="btn btn-ghost" onclick={() => inbox.collapseAll()}>Collapse all</button>
     <button type="button" class="btn btn-ghost" onclick={() => inbox.collapsed.clear()}>Expand all</button>
   </div>

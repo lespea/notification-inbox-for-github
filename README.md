@@ -30,12 +30,17 @@ A replacement for `github.com/notifications`, built on the GitHub API. Desktop F
   mode "Mark repo read" and "Mark all read". A selection only counts the rows the filters show.
 - **Opening**: click anywhere on a row. Ctrl/⌘-click or middle-click opens it in a background tab,
   and the settings can make that the default.
-- **Your place is kept**: an automatic refresh leaves the highlighted row where it is and lists what
-  is new below it; Refresh (`.`) sorts by date again and goes to the top. What it adds or finds new
-  activity in while you are looking is marked "just in", in amber. The mark fades over 30 s of the
-  row being on screen; until it is gone, clearing the whole repo or list (`E`, `A`, `R`) leaves the
-  row the first time, so nothing goes that you haven't noticed. Keys that clear the highlighted row
-  or its repo do nothing while that row is off screen: they scroll to it first.
+- **Sorting**: by latest activity, by repo name, or by updates (the repos with the most
+  notifications first, and in each the threads with the most new activity). Your choice is kept.
+- **Your place is kept**: while you are looking, an automatic refresh leaves the highlighted row and
+  everything above it where they are, and lists what is new below. Refresh (`.`) and the sort
+  buttons sort everything and go to the top, and so does coming back to the tab when there is
+  something new (unless you are on a thread you opened and haven't marked done yet).
+- **Just in**: what an automatic refresh adds or finds new activity in while you are looking is
+  marked "just in", in green. The mark fades over 10 s of the row being on screen; until it is gone,
+  clearing the whole repo or list (`E`, `A`, `R`) leaves the row the first time, so nothing goes
+  that you haven't noticed. Keys that clear the highlighted row or its repo do nothing while that
+  row is off screen: they scroll to it first.
 - **Filters**: chips for reason and type, and a text filter (title, repo, `#123`).
 - **Keyboard**: `?` lists everything. `j`/`k` move (`J`/`K` by repo), `Enter` opens as a click does,
   `Shift+Enter` in front, `o` in a background tab, `e`/`E`/`A` done, `r`/`R` read, `m` unsubscribe,
@@ -145,6 +150,7 @@ Or with just (every recipe runs through `mise exec`):
 just install   # the two install steps above
 just build     # → .output/firefox-mv3 (unminified)
 just dev       # dev build in Firefox Developer Edition, rebuilt and reloaded on every save
+just dev-fake  # the same with made-up notifications: no account, nothing sent to GitHub
 just run       # the exact release build, built once (check what will ship)
 just lint      # build + svelte-check + biome + Mozilla's add-on linter
 just fmt       # biome, shfmt, taplo, just

@@ -9,6 +9,7 @@
   import ConfirmDialog from '../../components/ConfirmDialog.svelte';
   import HelpDialog from '../../components/HelpDialog.svelte';
   import HistoryView from '../../components/HistoryView.svelte';
+  import NewAbove from '../../components/NewAbove.svelte';
   import RepoGroup from '../../components/RepoGroup.svelte';
   import { historyView } from '../../lib/history-view.svelte';
   import { host, keyTarget } from '../../lib/host';
@@ -333,6 +334,7 @@
 {#if showingHistory}
   <HistoryView bind:this={historyEl} />
 {:else}
+<NewAbove />
 <main class="max-w-7xl px-5 pt-3 pb-20 max-md:px-3">
   {#each inbox.groups as g (g.repo)}
     <RepoGroup {g} />

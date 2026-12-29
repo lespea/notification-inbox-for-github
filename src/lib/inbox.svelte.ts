@@ -10,7 +10,7 @@ import { host } from './host';
 import { accountInUse, apiAccess, githubFor, openTab, recorder } from './inbox-api';
 import { LoadBar } from './load-bar.svelte';
 import { fetchPeek, type Peek } from './peek';
-import { keepRowInPlace, rowOnScreen, scrollToRepo, scrollToRow } from './row-view';
+import { keepInPlace, rowOnScreen, scrollToRepo, scrollToRow } from './row-view';
 import {
   addOpened,
   addRestored,
@@ -24,6 +24,8 @@ import {
   removeOpened,
   removeRestored,
   type Settings,
+  type Sort,
+  setSettings,
 } from './settings';
 import type { RepoGroup, SubjectInfo, Thread } from './types';
 import { latestCommentUrl, subjectHtmlUrl, subjectNumber } from './urls';
@@ -66,6 +68,15 @@ const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.s
  */
 export const ASK_ALL_DONE_OVER = 25;
 
+/** How long the mark of a row that has just come in takes to fade, while the row can be seen. */
+const ARRIVED_FADE_MS = 10_000;
+/** ...of which this, at the end, takes it from still easy to see (this opacity) to gone. */
+const ARRIVED_END_MS = 500;
+const ARRIVED_END_OPACITY = 0.4;
+
+/** What a repo's place in the list goes by: its newest timestamp, or how many threads it has. */
+type Place = { newest: string; count: number };
+
 const byNewest = (a: Thread, b: Thread) => b.updated_at.localeCompare(a.updated_at);
 
 /** A time of day, with the date too unless it is today: how old a list that could not be refreshed is. */
@@ -99,18 +110,24 @@ class Inbox {
   collapsed = new SvelteSet<string>();
   expanded = new SvelteSet<string>();
   /**
-   * Repo -> the newest timestamp it had when some of its rows, but not all, were taken out. It is
-   * sorted by that, so the card stays where it is instead of moving down to where the older dates
-   * of its other rows belong, and the page after it. Until a full refresh, or the repo is cleared.
+   * Repo -> what it was sorted by (its newest timestamp, its number of threads) when some of its
+   * rows, but not all, were taken out. It is still sorted by that, so the card stays where it is
+   * instead of moving down to where its other rows belong, and the page after it. Until the list is
+   * sorted afresh, or the repo is cleared.
    */
-  #heldPlace = new SvelteMap<string, string>();
+  #heldPlace = new SvelteMap<string, Place>();
   /**
    * What an automatic refresh found at and above the focused row: the repos down to its own, and
    * its repo's threads down to it. They stay first, in this order, so whatever is new comes in
-   * below the row you are on instead of pushing it down. Set again by each automatic refresh; a
-   * full one sorts everything by date again.
+   * below the row you are on instead of pushing it down. Set again by each such refresh, until the
+   * list is sorted afresh: by a refresh or a sort you ask for, or on coming back to the inbox.
    */
   #leading = $state.raw<{ repos: string[]; ids: string[] }>({ repos: [], ids: [] });
+  /**
+   * Thread id -> how much was new in it (SubjectInfo.newCount) once the last load's details were
+   * in, which "updates" sorts rows by: all at once, not each time some of the details arrive.
+   */
+  #updates = $state.raw<ReadonlyMap<string, number>>(new Map());
   /**
    * Threads an automatic refresh added to the list you were looking at, or found new activity in.
    * Not what came in while the inbox was hidden: you see that list afresh when you come back.
@@ -120,6 +137,8 @@ class Inbox {
    * to or leaves its repo, or a full refresh.
    */
   arrived = new SvelteSet<string>();
+  /** Thread id -> for how long the row has been seen since it arrived (ms). */
+  #arrivedSeen = new SvelteMap<string, number>();
   reasons = new SvelteSet<string>();
   types = new SvelteSet<string>();
   filterText = $state('');
@@ -226,25 +245,25 @@ class Inbox {
       if (list) list.push(n);
       else map.set(k, [n]);
     }
+    const { sort } = this.settings;
     const out = [...map].map(([repo, items]) => {
       items.sort(byNewest);
       const { repository, updated_at: newest } = items[0];
-      return {
-        repo,
-        items: this.#leadingFirst(items, this.#leading.ids, (n) => n.id),
-        repository,
-        newest,
-        unread: items.filter((n) => n.unread).length,
-      };
+      if (sort === 'updates') {
+        const updates = (n: Thread) => this.#updates.get(n.id) ?? 0;
+        items.sort((a, b) => updates(b) - updates(a)); // stable: newest first among equals
+      }
+      this.#leadingFirst(items, this.#leading.ids, (n) => n.id);
+      return { repo, items, repository, newest, unread: items.filter((n) => n.unread).length };
     });
-    out.sort((a, b) => this.#place(b).localeCompare(this.#place(a)));
+    const places = new Map(out.map((g) => [g.repo, this.#place(g)]));
+    const of = (g: RepoGroup) => places.get(g.repo) as Place;
+    out.sort((a, b) => {
+      if (sort === 'name') return a.repo.localeCompare(b.repo);
+      const byDate = of(b).newest.localeCompare(of(a).newest); // ISO strings sort chronologically
+      return sort === 'updates' ? of(b).count - of(a).count || byDate : byDate;
+    });
     return this.#leadingFirst(out, this.#leading.repos, (g) => g.repo);
-  }
-
-  /** The timestamp a repo is sorted by (see #heldPlace). */
-  #place(g: RepoGroup): string {
-    const held = this.#heldPlace.get(g.repo);
-    return held && held > g.newest ? held : g.newest; // ISO strings sort chronologically
   }
 
   /** Keep the thread, its repo and everything above them where they are in the list (see #leading). */
@@ -256,6 +275,56 @@ class Inbox {
     const at = groups.findIndex((g) => g.repo === n.repository.full_name);
     const ids = groups[at].items.map((x) => x.id);
     this.#leading = { repos: groups.slice(0, at + 1).map((g) => g.repo), ids: ids.slice(0, ids.indexOf(id) + 1) };
+  }
+
+  /** From here on everything is where the sorting puts it. */
+  #sortAfresh() {
+    this.#heldPlace.clear();
+    this.#leading = { repos: [], ids: [] };
+  }
+
+  /** What a repo is sorted by (see #heldPlace). */
+  #place(g: RepoGroup): Place {
+    const held = this.#heldPlace.get(g.repo);
+    const here = { newest: g.newest, count: g.items.length };
+    if (!held) return here;
+    return {
+      newest: held.newest.localeCompare(here.newest) > 0 ? held.newest : here.newest,
+      count: Math.max(held.count, here.count),
+    };
+  }
+
+  /**
+   * Sort everything this way, from now on (it is a setting), and go to the top, on the top row. The
+   * way it is sorted already does so too: repos partly cleared go where they now belong.
+   */
+  sortBy(sort: Sort) {
+    const changed = sort !== this.settings.sort;
+    this.settings.sort = sort;
+    this.#sortAfresh();
+    // Not setFocus(): you haven't been through the rows that have just come in, so they stay marked.
+    this.focusId = this.nav[0] ?? null;
+    host().scrollToTop();
+    if (changed) return setSettings({ sort });
+  }
+
+  /** The details of what is listed are in: sort by them (see #updates), the focused row staying put. */
+  #countUpdates() {
+    const next = new Map<string, number>();
+    for (const n of this.all) {
+      const count = n.unread && this.infoFor(n).newCount;
+      if (count) next.set(n.id, count);
+    }
+    if (this.settings.sort !== 'updates') {
+      this.#updates = next;
+      return;
+    }
+    // Sorted afresh a moment ago, and still on the top row: on the one that is the top row now.
+    const onTop = !this.#leading.ids.length && this.focusId !== null && this.focusId === this.nav[0];
+    if (!onTop) keepInPlace(this.focusId);
+    this.#updates = next;
+    if (onTop) this.focusId = this.nav[0];
+    else this.#focusShown();
   }
 
   shown(g: RepoGroup): Thread[] {
@@ -305,6 +374,7 @@ class Inbox {
   applySettings(s: Settings, account: AccountSummary | null, first = false) {
     const prev = this.settings;
     this.settings = s;
+    if (s.sort !== prev.sort) this.#sortAfresh(); // chosen in another tab
     // What matters is whose notifications these are, not the token: a sign-in's access token is
     // renewed every few hours, and the list must not be thrown away each time. The summary's id
     // changes with the account only.
@@ -378,10 +448,13 @@ class Inbox {
 
   /** The load in flight is for an inbox that is shown again: what it finds came in while you were away. */
   #catchingUp = false;
+  /** Where you were in the list when it was shown again. */
+  #cameBackTo: { focus: string | null; scroll: number } | null = null;
 
   /** The inbox is shown again: load what the hidden one may have missed. */
   catchUp() {
     this.#catchingUp = true;
+    this.#cameBackTo = { focus: this.focusId, scroll: window.scrollY };
     return this.load(false);
   }
 
@@ -401,8 +474,8 @@ class Inbox {
 
   /**
    * full=true replaces the list with what the server says. full=false (auto-refresh) adds and
-   * updates items but keeps rows you marked read in place, and the focused row where it is with
-   * new threads below it (see #leading), so the list doesn't jump under you.
+   * updates items but keeps rows you marked read in place, and while you are looking, the focused row
+   * where it is with what is new below it (see #leading), so the list doesn't move under you.
    *
    * One fetch runs at a time. Loads asked for meanwhile collapse into a single follow-up (full if
    * any of them was), so a settings change during a load is always followed by a load under the
@@ -438,6 +511,7 @@ class Inbox {
     // fine: the enricher skips what another run is already fetching.
     if (fresh) {
       await this.#enricher?.run(Object.values(this.items)).catch((e) => console.error(e));
+      this.#countUpdates();
       recorder.enriched(Object.values(this.items), (n) => this.infoFor(n));
     }
   }
@@ -498,22 +572,22 @@ class Inbox {
       // The focused row, or the one that takes over if it is gone: picked in the order on screen
       // now, not the refreshed one, where the same position may be a row of another repo.
       // After a refresh() you stayed at the top of: none, so that the new top row is picked below.
-      const toTop = full && this.#refreshTop !== null && this.focusId === this.#refreshTop;
-      const stayAtTop = toTop && rowOnScreen(this.#refreshTop as string);
+      // The same when you come back to the inbox and there is something new.
+      const back = !full && this.#startsAfresh(next);
+      const toTop = back || (full && this.#refreshTop !== null && this.focusId === this.#refreshTop);
+      const stayAtTop = back || (toTop && rowOnScreen(this.#refreshTop as string));
       const focus = toTop ? null : this.#focusAfterRemoving(Object.keys(this.items).filter((id) => !(id in next)));
-      if (focus) keepRowInPlace(focus);
+      if (!toTop) keepInPlace(focus, (id) => id in next);
       this.truncated = truncated;
-      if (full) {
-        this.#heldPlace.clear();
-        this.#leading = { repos: [], ids: [] };
-      } else if (focus) this.#holdPlace(focus);
+      if (full || back) this.#sortAfresh();
+      else if (focus) this.#holdPlace(focus);
       this.#noteArrived(next, full);
       this.items = next;
       for (const id of this.selected) if (!(id in next)) this.selected.delete(id);
       this.focusId = focus && focus in next ? focus : null;
       this.#focusTop();
       if (stayAtTop) tick().then(() => host().scrollToTop());
-      this.#focusShown(); // sorted by date again, it may be behind "show more"
+      this.#focusShown(); // sorted again, it may be behind "show more"
       this.lastFetch = Date.now();
       this.notice = this.#partialNotice(
         truncated ? items.length : 0,
@@ -545,6 +619,23 @@ class Inbox {
     }
   }
 
+  /**
+   * Whether to start at the top of the list when `next` replaces it: something in it is new, and you
+   * weren't looking (the inbox is hidden, or has just been shown again and nothing was touched yet).
+   * Not from a thread you opened and may be coming back to mark done: the focus stays on that.
+   */
+  #startsAfresh(next: Record<string, Thread>): boolean {
+    if (host().visible()) {
+      const at = this.#catchingUp ? this.#cameBackTo : null;
+      if (!at || at.focus !== this.focusId || Math.abs(at.scroll - window.scrollY) >= 1) return false;
+    }
+    if (this.focusId && this.focusId in this.items && this.focusId in this.#opened) return false;
+    return Object.values(next).some((n) => {
+      const before = this.items[n.id];
+      return !before || n.updated_at > before.updated_at;
+    });
+  }
+
   /** Before `next` replaces the list: note what is new in it (see `arrived`). */
   #noteArrived(next: Record<string, Thread>, full: boolean) {
     if (full) this.arrived.clear();
@@ -555,7 +646,10 @@ class Inbox {
       const before = this.items[n.id];
       // A kept thread that wasn't listed was put back in another tab: no news.
       const isNew = before ? n.updated_at > before.updated_at : !this.#isKept(n.id);
-      if (n.unread && isNew) this.arrived.add(n.id);
+      if (n.unread && isNew) {
+        this.arrived.add(n.id);
+        this.#arrivedSeen.set(n.id, 0);
+      }
     }
   }
 
@@ -672,9 +766,23 @@ class Inbox {
     if (scroll && id) scrollToRow(id);
   }
 
-  /** The mark of a row that had just come in has faded away: from now on it is a row like any other. */
-  arrivedFaded(id: string) {
+  /**
+   * The opacity of the mark of a row that has just come in: 1 to 0. It doesn't fade evenly into
+   * nothing: as long as the row counts as just in, the mark can be seen, and then it goes quickly.
+   */
+  arrivedMark(id: string): number {
+    const left = ARRIVED_FADE_MS - (this.#arrivedSeen.get(id) ?? 0);
+    if (left <= ARRIVED_END_MS) return Math.max(0, (left / ARRIVED_END_MS) * ARRIVED_END_OPACITY);
+    const slow = (left - ARRIVED_END_MS) / (ARRIVED_FADE_MS - ARRIVED_END_MS);
+    return ARRIVED_END_OPACITY + slow * (1 - ARRIVED_END_OPACITY);
+  }
+
+  /** The row was seen for `ms` more. Once its mark has faded away, it is a row like any other. */
+  arrivedSeen(id: string, ms: number) {
+    this.#arrivedSeen.set(id, (this.#arrivedSeen.get(id) ?? 0) + ms);
+    if (this.arrivedMark(id) > 0) return;
     this.arrived.delete(id);
+    this.#arrivedSeen.delete(id);
   }
 
   /** The focus moves: the rows it leaves and comes to were seen, and in another repo, all of both repos. */
@@ -714,7 +822,7 @@ class Inbox {
   }
 
   /**
-   * Rows put back, or a full refresh, can push the focused one behind "show more", where the keys
+   * Rows put back, or a refresh, can push the focused one behind "show more", where the keys
    * would act on a row that isn't shown: focus the top row of its repo instead. (Not one the
    * filters hide: that keeps the focus.)
    */

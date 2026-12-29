@@ -27,7 +27,7 @@ export function rowOnScreen(id: string): boolean {
 }
 
 /** Scroll the row into view once what changed is drawn. `block`: 'nearest' doesn't move one in view. */
-export function scrollToRow(id: string, block: 'nearest' | 'center' = 'nearest') {
+export function scrollToRow(id: string, block: 'nearest' | 'center' | 'start' = 'nearest') {
   tick().then(() => rowEl(id)?.scrollIntoView({ block }));
 }
 
@@ -38,22 +38,38 @@ export function scrollToRepo(repo: string) {
 }
 
 /**
- * Call before the list changes: once the change is drawn, the row is where it was on the screen,
- * whatever came or went above it. At the very top of the page nothing is scrolled away (a notice
- * that comes up there has to be seen) unless the row would be out of view. A row that was out of
- * view already, because you scrolled away from it, is left alone.
+ * Call before the list changes: once the change is drawn, what you are looking at is where it was
+ * on the screen, whatever came or went above it: the row `id` (the focused one), or if that was
+ * scrolled away, the first row on the screen that `stays` in the list. At the very top of the page
+ * nothing is above the screen, so the page is left there.
  */
-export function keepRowInPlace(id: string) {
-  const before = rowEl(id);
-  if (!before || !onScreen(before)) return;
+export function keepInPlace(id: string | null, stays: (id: string) => boolean = () => true) {
+  if (window.scrollY <= 0) return;
+  const focused = id ? rowEl(id) : null;
+  const before =
+    focused && onScreen(focused)
+      ? focused
+      : [...host().root.querySelectorAll<HTMLElement>('[data-row]')].find(
+          (el) => stays(el.dataset.row as string) && onScreen(el),
+        );
+  if (!before) return;
+  const anchor = before.dataset.row as string;
   const { top } = rowBox(before);
-  const atTop = window.scrollY <= 0;
   tick().then(() => {
-    const after = rowEl(id);
-    if (!after) return;
-    const moved = rowBox(after).top - top;
-    if (!atTop && Math.abs(moved) >= 1) window.scrollBy({ top: moved, behavior: 'instant' });
-    if (!onScreen(after)) after.scrollIntoView({ block: 'nearest' });
+    const after = rowEl(anchor);
+    const moved = after ? rowBox(after).top - top : 0;
+    if (Math.abs(moved) >= 1) window.scrollBy({ top: moved, behavior: 'instant' });
+  });
+}
+
+/** Those of the rows `ids` that are above what is on the screen: scrolled away, or under the header. */
+export function rowsAbove(ids: string[]): string[] {
+  const covered = coveredTop();
+  return ids.filter((id) => {
+    const el = rowEl(id);
+    if (!el) return false;
+    const { top, bottom } = rowBox(el);
+    return (top + bottom) / 2 < covered;
   });
 }
 

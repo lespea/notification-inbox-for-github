@@ -1329,13 +1329,20 @@ if (netFake) {
     return added.map((t) => t.id);
   };
   const byId = (id) => netFake.threads.find((t) => t.id === id);
-  /** Hidden while the background says that the list changed: the automatic refresh, not the `.` one. */
-  const autoRefresh = async (arrived) => {
+  /** An automatic refresh with the inbox in front: the background brings it there and says so. */
+  const refreshInFront = async (id) => {
+    await evaluate(`browser.runtime.sendMessage({ type: 'show-inbox' }).then(() => true)`);
+    const listed = await until(rowSel(id), 10_000);
+    await wait(200);
+    return listed;
+  };
+  /** One while the tab is hidden: the background says that the list changed. */
+  const refreshHidden = async (id) => {
     await evaluate(
       `(Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }), true)`,
     );
     await evaluate(`browser.runtime.sendMessage({ type: 'poll' }).then(() => true)`);
-    const listed = await until(rowSel(arrived), 10_000);
+    const listed = await until(rowSel(id), 10_000);
     await evaluate(`(delete document.visibilityState, true)`);
     await wait(200);
     return listed;
@@ -1366,13 +1373,16 @@ if (netFake) {
   // On the top row, at the top of the page.
   let was = await place();
   step('(on the top row, in the first repo)', was.id === first && was.active === 'place/first' && was.scroll === 0);
-  const [newRepo] = arrive('arrived', 5, -MIN);
+  const [newRepo] = arrive('arrived', 5, -2 * MIN);
   const [sameRepo] = arrive('first', 1, -MIN);
-  step('(new threads come in on their own)', (await autoRefresh(newRepo)) && (await evaluate(rowSel(sameRepo))));
+  step('(new threads come in on their own)', (await refreshInFront(newRepo)) && (await evaluate(rowSel(sameRepo))));
   let now = await place();
   step(
-    'the row you are on stays on top, and what is new comes in below it',
-    now.id === first && now.top === was.top && now.repos.slice(0, 2).join() === 'place/first,place/arrived',
+    'the row you are on stays on top, what is new comes in below it, and the page does not scroll',
+    now.id === first &&
+      now.top === was.top &&
+      now.scroll === 0 &&
+      now.repos.slice(0, 2).join() === 'place/first,place/arrived',
     `${was.top} -> ${now.top}, ${now.repos.slice(0, 3).join()}`,
   );
   console.log(`  screenshot: ${await screenshot('focus')}`);
@@ -1385,7 +1395,7 @@ if (netFake) {
   was = await place();
   step('(on the second row of a repo further down, the page scrolled)', was.id === second[1] && was.scroll > 0);
   for (const id of mine.filter((t) => t.repository.full_name === 'place/first').map((t) => t.id)) byId(id).done = true;
-  await autoRefresh(arrive('later', 5, -2 * MIN)[0]);
+  await refreshInFront(arrive('later', 5, -2 * MIN)[0]);
   now = await place();
   step(
     'rows gone from above it: it stays on the same spot of the screen',
@@ -1418,6 +1428,24 @@ if (netFake) {
     'E clears that repo only, and the next one is focused, on the screen',
     second.every((id) => byId(id).done) && done() === before + 5 && now.active === 'place/later' && now.inView,
     now.active,
+  );
+
+  // Scrolled away from the focused row, what is on the screen stays there as well.
+  await evaluate(`(scrollTo(0, document.body.scrollHeight), true)`);
+  await wait(100);
+  const lastTop = () =>
+    evaluate(`Math.round([...document.querySelectorAll('[data-row]')].at(-1).getBoundingClientRect().top)`);
+  const lastWas = await lastTop();
+  await refreshInFront(arrive('away', 3, -3 * MIN)[0]);
+  step('...nor does what is on the screen when that row is not', Math.abs((await lastTop()) - lastWas) <= 1);
+
+  // Away from the tab: the new list from its top.
+  await refreshHidden(arrive('back', 1, -4 * MIN)[0]);
+  now = await place();
+  step(
+    'something new while the tab is hidden: back at the top, on the top row',
+    now.scroll === 0 && now.active === 'place/back' && now.repos[0] === 'place/back',
+    `${now.scroll}, ${now.active}`,
   );
 
   // Clearing part of a repo whose other threads are older than every other repo's: it stays put.
@@ -1483,28 +1511,57 @@ if (netFake) {
   await goExt('inbox.html');
   await until(rowSel(calm), 15_000);
   await until(`!document.querySelector('.animate-spin')`, 10_000);
-  /** An automatic refresh with the inbox in front: the background brings it there and says so. */
-  const refreshInFront = async (id) => {
-    await evaluate(`browser.runtime.sendMessage({ type: 'show-inbox' }).then(() => true)`);
-    return until(rowSel(id), 10_000);
-  };
   const [hot] = arrive('calm', 1, -MIN);
+  for (let i = 0; i < 20; i++) arrive(`tall-${i}`, 2, (i + 60) * MIN);
   await refreshInFront(hot);
   const glow = `document.querySelector('[data-row="${hot}"] [data-arrived-glow]')`;
-  const fading = (state) => until(`${glow}?.getAnimations()[0]?.playState === '${state}'`, 3000);
+  const opacity = async () => Number(await evaluate(`${glow} ? getComputedStyle(${glow}).opacity : 0`));
+  /** Whether the mark gets fainter within `ms`. */
+  const fades = async (ms = 3000) => {
+    const before = await opacity();
+    for (const end = Date.now() + ms; Date.now() < end; await wait(100)) {
+      if ((await opacity()) < before - 0.02) return true;
+    }
+    return false;
+  };
+  const stopped = async () => {
+    await wait(400); // the last step's transition
+    return !(await fades(1200));
+  };
   const seeAs = (state) =>
     evaluate(
       `(Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => '${state}' }), document.dispatchEvent(new Event('visibilitychange')), true)`,
     );
-  step('a row that comes in is marked, and the mark is fading', await fading('running'));
+  // It came in above what was on the screen.
+  await evaluate(`(scrollTo(0, 0), true)`);
+  await wait(200);
+  step('a row that comes in is marked, and the mark is fading', await fades());
   console.log(`  screenshot: ${await screenshot('just-in')}`);
+  await evaluate(`(scrollTo(0, document.body.scrollHeight), true)`);
+  step('scrolled away from it, its mark stops fading', await stopped());
+  step(
+    '...and a button says that it is above',
+    await until(`document.querySelector('[data-new-above]')?.textContent.trim().endsWith('new above')`, 3000),
+    await evaluate(`document.querySelector('[data-new-above]')?.textContent.trim() ?? ''`),
+  );
+  console.log(`  screenshot: ${await screenshot('new-above')}`);
+  await evaluate(`(document.querySelector('[data-new-above]').click(), true)`);
+  step('...and goes there', (await fades()) && (await until(`!document.querySelector('[data-new-above]')`, 3000)));
   await seeAs('hidden');
-  step('...not while the tab is hidden', await fading('paused'));
+  step('...not while the tab is hidden', await stopped());
   await seeAs('visible');
   await evaluate(`(delete document.visibilityState, true)`);
-  step('...and again when it is back in front', await fading('running'));
-  await evaluate(`(${glow}.getAnimations()[0].finish(), true)`);
-  step('faded away, it is no longer just in', await until(`!document.querySelector('[data-arrived]')`, 3000));
+  step('...and again when it is back in front', await fades());
+  // A refresh moves cards about in the page, which must not start it over.
+  const left = await opacity();
+  await evaluate(
+    `(() => { const card = ${glow}.closest('section'); const next = card.nextSibling; card.remove(); next.before(card); return true; })()`,
+  );
+  await wait(400);
+  step('moved in the page, it goes on from where it was', (await opacity()) <= left, `${left} -> ${await opacity()}`);
+  step('faded away, it is no longer just in', await until(`!${glow}`, 25_000));
+  await evaluate(`(scrollTo(0, 0), true)`); // E needs the focused row, above it, on the screen
+  await wait(200);
   await key('E');
   step(
     '...so E clears it with the rest of its repo the first time',

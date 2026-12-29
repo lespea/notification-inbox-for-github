@@ -23,16 +23,31 @@
   const diff = $derived(info.state === 'open' || info.state === 'draft' ? info.diff : undefined);
 
   const id = $derived(n.id);
-  /** Just in: when its latest activity was, so that more of it starts the fading over. Else ''. */
-  const arrived = $derived(inbox.arrived.has(id) ? n.updated_at : '');
-  /** The mark of a row that has just come in fades only while the row can be seen. */
-  let seen = $state(false);
+  const arrived = $derived(inbox.arrived.has(id));
+  /** How much is left to see of the mark of a row that has just come in: 1 to 0. */
+  const mark = $derived(arrived ? inbox.arrivedMark(id) : 0);
 
-  function trackSeen(el: HTMLElement) {
+  /**
+   * The mark fades only while the row can be seen. By a timer, not a CSS animation: that starts
+   * over whenever the row is moved in the page, as a refresh does.
+   */
+  function fade(el: HTMLElement) {
     if (!arrived) return;
-    return whileSeen(el, (now) => {
-      seen = now;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stop = whileSeen(el, (seen) => {
+      clearInterval(timer);
+      if (!seen) return;
+      let last = performance.now();
+      timer = setInterval(() => {
+        const now = performance.now();
+        inbox.arrivedSeen(id, now - last);
+        last = now;
+      }, 250);
     });
+    return () => {
+      stop();
+      clearInterval(timer);
+    };
   }
 
   function onTitleClick(e: MouseEvent) {
@@ -74,7 +89,6 @@
   data-unread={n.unread || undefined}
   data-selected={selected || undefined}
   data-focused={focused || undefined}
-  data-seen={(arrived && seen) || undefined}
   class="group/row relative isolate scroll-mt-[calc(var(--header-h,53px)+3.5rem)] cursor-pointer border-t border-line py-1.5 pr-2.5 pl-5 first:border-t-0 hover:bg-hover
     {selected ? 'bg-sel hover:bg-sel' : ''} {focused ? 'row-focused' : ''}"
   onclick={onRowClick}
@@ -82,7 +96,7 @@
   onmousedown={onRowMouseDown}
 >
   <!-- The row proper; the peek opens below it, inside the same <li>. -->
-  <div {@attach trackSeen} class="relative flex items-center gap-2.5">
+  <div {@attach fade} class="relative flex items-center gap-2.5">
   {#if n.unread}
     <!-- In the <li>'s left padding (pl-5), 8px from its edge. -->
     <span class="absolute top-1/2 -left-3 size-1.5 -translate-y-1/2 rounded-full bg-accent" aria-label="unread"></span>
@@ -107,16 +121,14 @@
       onauxclick={onTitleAux}>{n.subject.title}</a
     >
     <div class="flex flex-wrap gap-x-2.5 text-xs text-muted">
-      {#key arrived}
-        {#if arrived}
-          <span
-            data-arrived
-            class="just-in-pill just-in-fade"
-            title="Came in, or has new activity, while you were on this list. Until this fades, clearing the whole repo or list leaves it the first time."
-            >just in</span
-          >
-        {/if}
-      {/key}
+      {#if arrived}
+        <span
+          data-arrived
+          class="just-in-pill"
+          title="Came in, or has new activity, while you were on this list. Until this fades, clearing the whole repo or list leaves it the first time."
+          >just in</span
+        >
+      {/if}
       {#if num}<span>#{num}</span>{/if}
       <span class={DIRECT_REASONS.has(n.reason) ? 'font-semibold text-accent' : ''}>{reasonLabel(n.reason)}</span>
       {#if info.author}<span title="Opened by {info.author}">{info.author}</span>{/if}
@@ -171,9 +183,7 @@
   </div>
   </div>
   {#if peeking}<Peek {n} />{/if}
-  {#key arrived}
-    {#if arrived}
-      <span class="just-in-glow just-in-fade" data-arrived-glow onanimationend={() => inbox.arrivedFaded(id)}></span>
-    {/if}
-  {/key}
+  {#if arrived}
+    <span class="just-in-glow" data-arrived-glow style:opacity={mark}></span>
+  {/if}
 </li>

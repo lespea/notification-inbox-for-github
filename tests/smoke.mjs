@@ -2150,6 +2150,11 @@ if (fake) {
   fromBackground({ type: 'unread-changed' });
   await loaded();
   step('a thread that comes in while the tab is hidden is not marked', !!row(g) && !marked(), marked());
+  step(
+    '...but the focus is on the top row of the new list',
+    $('[data-focused]') === rows()[0] && !!row(g).dataset.focused,
+  );
+  await press('o'); // opened: in the done workflow you come back to it to mark it done
   const h = add('9823', 'acme/live-other', 30_200);
   show('visible');
   const { now } = Date;
@@ -2158,6 +2163,12 @@ if (fake) {
   Date.now = now;
   await loaded();
   step('...nor one found on coming back', !!row(h) && !marked(), marked());
+  step(
+    workflow === 'done'
+      ? '...and the focus stays on a thread that was opened'
+      : '...and the focus is on the top row again',
+    !!row(workflow === 'done' ? g : h)?.dataset.focused,
+  );
   delete document.visibilityState;
 
   // A: everything but what has just come in, in any repo.
@@ -2171,6 +2182,90 @@ if (fake) {
   await settled();
   step('...and A again marks it done', f.done && rows().length === 0, `${rows().length} rows`);
   await setFilter('');
+}
+
+// Sorting: by newest activity, by name, by how much there is; kept as a setting, and steady while clearing.
+if (fake) {
+  await until(() => !$('.animate-spin') && !$('[data-saving]'));
+  await dismissUndo();
+  const template = fake.threads.find((t) => t.subject.type === 'Issue');
+  const at = Date.now() + 90_000;
+  const added = [];
+  const add = (id, repo, ms) => {
+    const url = `https://api.github.com/notifications/threads/${id}`;
+    const t = {
+      ...structuredClone(template),
+      id,
+      unread: true,
+      done: false,
+      updated_at: new Date(at + ms).toISOString(),
+      last_read_at: null,
+      url,
+      subscription_url: `${url}/subscription`,
+    };
+    t.subject.title = `Sortable ${id}`;
+    t.repository.full_name = repo;
+    fake.threads.push(t);
+    added.push(t);
+    return t;
+  };
+  add('9851', 'sort/middle', 3000);
+  add('9852', 'sort/alpha', 2000);
+  const many = [add('9853', 'sort/zebra', 1000), add('9854', 'sort/zebra', 900)];
+  const setFilter = async (value) => {
+    const input = $('input[type=search]');
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(50);
+  };
+  await refresh();
+  await setFilter('Sortable');
+  const order = () =>
+    $$('section[data-repo]')
+      .map((s) => s.dataset.repo.replace('sort/', ''))
+      .join();
+  const sortBy = async (sort) => {
+    $(`[data-sort="${sort}"]`).click();
+    await wait(50);
+  };
+  step('sorted by latest activity unless told otherwise', order() === 'middle,alpha,zebra', order());
+  await sortBy('name');
+  step(
+    'sorted by name, from the top row, and kept as a setting',
+    order() === 'alpha,middle,zebra' && $('[data-focused]') === rows()[0] && store.sort === 'name',
+    order(),
+  );
+  step(
+    '...which the pressed button shows',
+    $$('[data-sort][aria-pressed="true"]')
+      .map((b) => b.dataset.sort)
+      .join() === 'name',
+  );
+  add('9855', 'sort/beta', 5000);
+  fromBackground({ type: 'inbox-focused' });
+  await until(() => order().includes('beta'));
+  step('what comes in is sorted in by name', order() === 'alpha,beta,middle,zebra', order());
+  await sortBy('updates');
+  step('sorted by updates: the repo with the most first', order() === 'zebra,beta,middle,alpha', order());
+  await press('e');
+  await until(() => !$('[data-saving]'));
+  step('...where it stays while it is being cleared', order() === 'zebra,beta,middle,alpha', order());
+  step('...one row down', many.filter((t) => !$(`[data-row="${t.id}"]`)).length === 1);
+  await press('j');
+  await sortBy('updates');
+  step(
+    '...until the same button sorts it all again, back on the top row',
+    order() === 'beta,middle,alpha,zebra' && $('[data-focused]') === rows()[0],
+    order(),
+  );
+  await refresh();
+  step('...or a refresh', order().startsWith('beta,middle,alpha'), order());
+  await sortBy('latest');
+  step('back to latest', store.sort === 'latest' && order() === 'beta,middle,alpha,zebra', order());
+  for (const t of added) fake.threads.splice(fake.threads.indexOf(t), 1);
+  await setFilter('');
+  await refresh();
+  await dismissUndo();
 }
 
 // A batch that comes into an empty list: its top row is focused, as on the first load, so the keys

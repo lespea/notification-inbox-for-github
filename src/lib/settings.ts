@@ -9,12 +9,19 @@ import { isThreadId } from './api';
  */
 export type Workflow = 'done' | 'read';
 
+/**
+ * The order of the list. latest: repos and their rows by newest activity. name: repos A to Z, rows
+ * newest first. updates: repos by how many notifications they have, rows by how much is new in them.
+ */
+export type Sort = 'latest' | 'name' | 'updates';
+
 /** Everything in storage.local but the per-thread keys below. The credentials are not here: see session.ts. */
 export interface Settings {
   workflow: Workflow;
   pollMinutes: number;
   /** Draw the inbox in github.com/notifications (where GitHub is signed in as the same account). */
   takeover: boolean;
+  sort: Sort;
   /** Rows shown per repo before "show N more". */
   repoCap: number;
   openInBackground: boolean;
@@ -32,6 +39,7 @@ export const DEFAULTS: Settings = {
   workflow: 'done',
   pollMinutes: 2,
   takeover: true,
+  sort: 'latest',
   repoCap: 25,
   openInBackground: false,
   markReadOnOpen: true,
