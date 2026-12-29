@@ -28,7 +28,18 @@ install-deps:
 dev:
     mkdir -p .dev-profile .output
     chmod 700 .dev-profile .output
-    DEV_GITHUB_TOKEN="${DEV_GITHUB_TOKEN:-$({{ fnox }} get TEST_PAT 2>/dev/null || true)}" {{ pnpm }} exec wxt -b firefox
+    token="${DEV_GITHUB_TOKEN:-$({{ fnox }} get TEST_PAT 2>/dev/null || true)}"; \
+        [[ -n $token ]] || echo "no token to sign in with ('fnox get TEST_PAT' found none, DEV_GITHUB_TOKEN is not set): unless the profile has one, sign in from the settings page, or use 'just dev-fake' for made-up notifications" >&2; \
+        DEV_GITHUB_TOKEN="$token" {{ pnpm }} exec wxt -b firefox
+
+# The same with made-up notifications (tests/dev-github.mjs): a fake GitHub inside the extension
+# answers every request, so no account is needed and nothing is sent to GitHub. Something new comes
+# in, and shows up, every 15 seconds. Its profile is .dev-profile-fake/.
+[doc('Hot-reloading dev build with made-up notifications (no account, nothing sent to GitHub)')]
+dev-fake:
+    mkdir -p .dev-profile-fake .output
+    chmod 700 .dev-profile-fake .output
+    DEV_FAKE_GITHUB=1 DEV_GITHUB_TOKEN=fake-token DEV_PROFILE=.dev-profile-fake {{ pnpm }} exec wxt -b firefox
 
 # Production build into .output/firefox-mv3
 build:
@@ -176,7 +187,7 @@ reproducible: zip
 
 [doc('Unit tests for the API client and its relay, what the inbox lists, URL helpers, credential and history stores (node:test, no build, no network)')]
 unit:
-    {{ pnpm }} exec node --test tests/unit.mjs tests/inbox.unit.mjs tests/relay.unit.mjs tests/history.unit.mjs tests/credentials.unit.mjs
+    {{ pnpm }} exec node --test tests/unit.mjs tests/inbox.unit.mjs tests/relay.unit.mjs tests/history.unit.mjs tests/credentials.unit.mjs tests/dev-github.unit.mjs
 
 # Each variant is a recipe of its own so that [parallel] can run them side by side. Their output
 # interleaves, so every line carries the variant's name; pipefail keeps a failure a failure.

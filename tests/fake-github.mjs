@@ -628,7 +628,8 @@ export function createFakeGitHub({ now = Date.now(), scenario = 'default', clien
     return json({ message: `fake GitHub: no route for ${method} ${path}` }, 404);
   }
 
-  return { handle, mutations, threads, auth, requests, api };
+  // `add`, `nodes` and `timelines` are for dev-github.mjs, which adds data of its own.
+  return { handle, mutations, threads, auth, requests, api, add, nodes, timelines };
 }
 
 /** What the inbox should show for the fake's threads (not injected; used by the tests in Node). */

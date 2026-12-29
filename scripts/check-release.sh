@@ -22,7 +22,7 @@ secrets+='|AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{20,}'
 secrets+='|-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----'
 
 # Secret-bearing files that must never be uploaded, whatever they contain.
-secret_files='(^|/)(fnox\.toml|\.env[^/]*|\.dev-profile/.*|\.amo-upload-uuid)$'
+secret_files='(^|/)(fnox\.toml|\.env[^/]*|\.dev-profile(-fake)?/.*|\.amo-upload-uuid)$'
 
 die() {
   echo "✗ release check: $*" >&2
@@ -68,10 +68,16 @@ built="$(cd "$dir" && find . -mindepth 1)" || die "cannot list $dir"
 contents "$dir" "${dir%/}"
 names "$dir" "$built"
 
+# The fake GitHub of `just dev-fake` (tests/dev-github.mjs, by its marker), which would answer in
+# place of the real one.
+rc=0
+fake="$(LC_ALL=C grep -rlF -e 'ghni-dev-fake-github' -- "${dir%/}")" || rc=$?
+report "the fake GitHub of a dev build" "$dir" "$rc" "$fake" "${dir%/}/"
+
 # The archive's own listing, not the unpacked tree: it names entries unzip may have skipped.
 sources="$(unzip -Z1 "$zip")" || die "cannot list $zip"
 contents "$(basename "$zip")" "$tmp/sources"
 names "$(basename "$zip")" "$sources"
 
 ((fail == 0)) || exit 1
-echo "release check: no secrets in $dir or $(basename "$zip")"
+echo "release check: no secrets or dev code in $dir or $(basename "$zip")"

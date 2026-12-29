@@ -42,7 +42,7 @@
     "formatter": {
       "quoteStyle": "single"
     },
-    "globals": ["__DEV_GITHUB_TOKEN__"]
+    "globals": ["__DEV_GITHUB_TOKEN__", "__DEV_FAKE_GITHUB__"]
   },
   "css": {
     "parser": {

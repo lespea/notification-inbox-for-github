@@ -1,3 +1,4 @@
+import { installDevGitHub } from 'virtual:dev-github';
 import { type Browser, browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { ApiError, GitHub, type LastPoll, pollUnread, type Transport, tokenTransport } from '../lib/api';
@@ -131,6 +132,7 @@ async function poll({ fresh = false, timed = false } = {}) {
  * Always a personal access token, and not while a sign-in is stored.
  */
 async function seedDevToken() {
+  if (__DEV_FAKE_GITHUB__) await installDevGitHub(browser);
   if (__DEV_GITHUB_TOKEN__ && !(await getCredential())) await savePat(__DEV_GITHUB_TOKEN__);
 }
 
@@ -364,6 +366,18 @@ async function openTabFor(raw: unknown, sender: Browser.runtime.MessageSender): 
 
 export default defineBackground(() => {
   const seeded = seedDevToken();
+  if (__DEV_FAKE_GITHUB__) {
+    // What the fake has come in (tests/dev-github.mjs) shows up by itself: no waiting for the poll.
+    const show = async () => {
+      for (const { id, active } of await inboxTabs()) {
+        if (active && id != null) browser.tabs.sendMessage(id, { type: INBOX_FOCUSED_MESSAGE }).catch(() => {});
+      }
+    };
+    setTimeout(() => {
+      show();
+      setInterval(show, 15_000);
+    }, 6000);
+  }
   browser.runtime.onInstalled.addListener(async ({ reason }) => {
     ensureAlarm(true);
     await seeded;

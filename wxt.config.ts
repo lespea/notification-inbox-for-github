@@ -45,6 +45,23 @@ function relativePaths(): Plugin {
 }
 
 /**
+ * `just dev-fake`: a dev build in which the tests' fake GitHub answers every request. Never true for
+ * a production build, whatever the environment says.
+ */
+const fakeGitHub = (mode: string) => mode === 'development' && process.env.DEV_FAKE_GITHUB === '1';
+
+/** `virtual:dev-github`: that fake where it is used, an empty module everywhere else (tests/ isn't in the AMO sources). */
+function devGitHub(on: boolean): Plugin {
+  const EMPTY = '\0dev-github';
+  return {
+    name: 'dev-github',
+    resolveId: (id) =>
+      id === 'virtual:dev-github' ? (on ? `${PROJECT_ROOT}/tests/dev-github.mjs` : EMPTY) : undefined,
+    load: (id) => (id === EMPTY ? 'export const installDevGitHub = undefined;' : undefined),
+  };
+}
+
+/**
  * Content-Security-Policy for the extension's own pages (inbox, options, background). The code
  * only ever sends the token to api.github.com (src/lib/api.ts), and signing in with GitHub talks
  * to two login URLs on github.com (src/lib/oauth.ts); this makes the browser enforce both: no
@@ -103,8 +120,15 @@ export default defineConfig({
     // an empty profile. Production builds always get '' so a token can't end up in a release.
     define: {
       __DEV_GITHUB_TOKEN__: JSON.stringify(env.mode === 'development' ? (process.env.DEV_GITHUB_TOKEN ?? '') : ''),
+      __DEV_FAKE_GITHUB__: JSON.stringify(fakeGitHub(env.mode)),
     },
-    plugins: [tailwindcss(), Icons({ compiler: 'svelte', scale: 1 }), svelteRuntimeChunk(), relativePaths()],
+    plugins: [
+      tailwindcss(),
+      Icons({ compiler: 'svelte', scale: 1 }),
+      svelteRuntimeChunk(),
+      relativePaths(),
+      devGitHub(fakeGitHub(env.mode)),
+    ],
     // Unminified output keeps AMO source review simple: the shipped code is readable as-is.
     build: { minify: false, sourcemap: false },
   }),
@@ -112,6 +136,13 @@ export default defineConfig({
     artifactTemplate: '{{name}}-{{version}}-{{browser}}.zip',
     sourcesTemplate: '{{name}}-{{version}}-sources.zip',
     // fnox.toml holds (encrypted) signing keys and a test token: never upload it to AMO.
-    excludeSources: ['tests/**', 'dist/**', 'fnox.toml', 'web-ext.config.ts', '.dev-profile/**'],
+    excludeSources: [
+      'tests/**',
+      'dist/**',
+      'fnox.toml',
+      'web-ext.config.ts',
+      '.dev-profile/**',
+      '.dev-profile-fake/**',
+    ],
   },
 });

@@ -5,4 +5,5 @@ dist/
 web-ext-artifacts/
 .amo-upload-uuid
 .dev-profile/
+.dev-profile-fake/
 fnox.toml
