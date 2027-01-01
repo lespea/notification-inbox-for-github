@@ -131,7 +131,9 @@ class Inbox {
    * They are marked as such, and what clears a whole repo or list (E, A, R, Mark all read) leaves
    * them the first time: you may not have noticed them. Until the mark has run out, which takes a
    * while of the row being on the screen (Row.svelte), or the focus has been on the row, or comes
-   * to or leaves its repo, or a full refresh. The focused row never is: that is where you are.
+   * to or leaves its repo, or a full refresh, or any of those actions: whoever clears a repo has
+   * taken in what came with it, and goes on to the other repos from there. The focused row never is:
+   * that is where you are.
    */
   arrived = new SvelteSet<string>();
   /** Thread id -> for how long the row has been seen since it arrived (ms). */
@@ -925,16 +927,15 @@ class Inbox {
 
   /**
    * `ids` without those that have just arrived, for the actions on a whole repo or list. It says how
-   * many were left, and they count as seen from then on: the same action again includes them.
+   * many were left. From then on everything that had just come in counts as seen, in other repos too:
+   * the same action again, or the next repo's, includes it.
    */
   #sparingArrived(ids: string[]): string[] {
-    const left = ids.filter((id) => this.arrived.has(id));
-    if (!left.length) return ids;
     const rest = ids.filter((id) => !this.arrived.has(id));
-    for (const id of left) this.arrived.delete(id);
-    this.toast(
-      `Left ${left.length} notification(s) that just came in or have new activity. Do it again to include them.`,
-    );
+    const left = ids.length - rest.length;
+    this.arrived.clear();
+    if (!left) return ids;
+    this.toast(`Left ${left} notification(s) that just came in or have new activity. Do it again to include them.`);
     return rest;
   }
 

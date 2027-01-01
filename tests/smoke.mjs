@@ -2184,6 +2184,20 @@ if (fake) {
   await press('A');
   await settled();
   step('...and A again marks it done', f.done && rows().length === 0, `${rows().length} rows`);
+
+  // Clearing one repo ends the mark in all of them.
+  const p = add('9841', 'acme/live', 32_000);
+  await refresh();
+  const q = add('9842', 'acme/live', 32_100);
+  const r = add('9843', 'acme/live-new', 32_200);
+  await autoRefresh();
+  step('(one comes in here, and one in another repo)', !!row(p).dataset.focused && marked() === ids(q, r), marked());
+  await press('E');
+  await settled();
+  step('E leaves the one here, and none is marked any more', p.done && !q.done && !r.done && !marked(), marked());
+  await press('A');
+  await settled();
+  step('...so what is cleared next includes them at once', q.done && r.done && !rows().length, `${rows().length} rows`);
   await setFilter('');
 }
 

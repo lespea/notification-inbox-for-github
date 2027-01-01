@@ -39,8 +39,10 @@ A replacement for `github.com/notifications`, built on the GitHub API. Desktop F
 - **Just in**: what an automatic refresh adds or finds new activity in while you are looking is
   marked "just in", with a green bar that drains over 10 s of the row being on screen (never the
   highlighted row: you are on it). Until it has run out, clearing the whole repo or list (`E`, `A`,
-  `R`) leaves the row the first time, so nothing goes that you haven't noticed. Keys that clear the
-  highlighted row or its repo do nothing while that row is off screen: they scroll to it first.
+  `R`) leaves the row the first time, so nothing goes that you haven't noticed. Doing that also ends
+  the mark everywhere else: you have seen that batch, and the next repo clears in one go. Keys that
+  clear the highlighted row or its repo do nothing while that row is off screen: they scroll to it
+  first.
 - **Filters**: chips for reason and type, and a text filter (title, repo, `#123`).
 - **Keyboard**: `?` lists everything. `j`/`k` move (`J`/`K` by repo), `Enter` opens as a click does,
   `Shift+Enter` in front, `o` in a background tab, `e`/`E`/`A` done, `r`/`R` read, `m` unsubscribe,
