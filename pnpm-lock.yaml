@@ -199,10 +199,10 @@ importers:
         version: 30.0.0
       '@sveltejs/ts-content-mapper':
         specifier: ^0.2.2
-        version: 0.2.2(svelte@5.63.0)(typescript@7.1.2)
+        version: 0.2.2(svelte@5.64.0)(typescript@7.1.2)
       '@sveltejs/vite-plugin-svelte':
         specifier: ^7.4.0
-        version: 7.4.0(svelte@5.63.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))
+        version: 7.4.0(svelte@5.64.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))
       '@tailwindcss/vite':
         specifier: ^4.3.5
         version: 4.3.5(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))
@@ -211,7 +211,7 @@ importers:
         version: 5.0.9
       '@wxt-dev/module-svelte':
         specifier: ^2.0.5
-        version: 2.0.5(svelte@5.63.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))(wxt@0.21.5(eslint@9.39.4(jiti@2.7.0)(supports-color@7.2.0))(rolldown@1.6.0)(typescript@7.1.2)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))(web-ext@10.10.0(jiti@2.7.0)(supports-color@7.2.0)))
+        version: 2.0.5(svelte@5.64.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))(wxt@0.21.5(eslint@9.39.4(jiti@2.7.0)(supports-color@7.2.0))(rolldown@1.6.0)(typescript@7.1.2)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))(web-ext@10.10.0(jiti@2.7.0)(supports-color@7.2.0)))
       fake-indexeddb:
         specifier: ^6.2.9
         version: 6.2.9
@@ -219,11 +219,11 @@ importers:
         specifier: ^21.0.4
         version: 21.0.4
       svelte:
-        specifier: ^5.63.0
-        version: 5.63.0
+        specifier: ^5.64.0
+        version: 5.64.0
       svelte-check:
         specifier: ^4.8.2
-        version: 4.8.2(picomatch@4.0.7)(svelte@5.63.0)(typescript@7.1.2)
+        version: 4.8.2(picomatch@4.0.7)(svelte@5.64.0)(typescript@7.1.2)
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
@@ -232,7 +232,7 @@ importers:
         version: 7.1.2
       unplugin-icons:
         specifier: ^24.0.1
-        version: 24.0.1(rolldown@1.6.0)(svelte@5.63.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))
+        version: 24.0.1(rolldown@1.6.0)(svelte@5.64.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))
       vite:
         specifier: ^8.4.6
         version: 8.4.6(@types/node@26.6.12)(jiti@2.7.0)
@@ -951,10 +951,6 @@ packages:
   argparse@2.0.1:
     resolution: {integrity: sha512-8+9WqebbFzpX9OR+Wa6O29asIogeRMzcGtAINdpMHHyAg10f05aSFVBbcEqGf/PXw1EjAZ+q2/bEBg3DvurK3Q==}
 
-  aria-query@5.3.1:
-    resolution: {integrity: sha512-Z/ZeOgVl7bcSYZ/u/rh0fOpvEpq//LZmdbkXyc7syVzjPAhfOa9ebsdTSjEBDU4vs5nC98Kfduj1uFo0qyET3g==}
-    engines: {node: '>= 0.4'}
-
   array-differ@4.0.0:
     resolution: {integrity: sha512-Q6VPTLMsmXZ47ENG3V+wQyZS1ZxXMxFyYzA+Z/GMrJ6yIutAIEf9wTyroTzmGjNfox9/h3GdGBCVh43GVFx4Uw==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
@@ -972,10 +968,6 @@ packages:
 
   atomically@2.1.1:
     resolution: {integrity: sha512-P4w9o2dqARji6P7MHprklbfiArZAWvo07yW7qs3pdljb3BWr12FIB7W+p0zJiuiVsUpRO0iZn1kFFcpPegg0tQ==}
-
-  axobject-query@4.1.0:
-    resolution: {integrity: sha512-qIj0G9wZbMGNLjLmg1PT6v2mE9AH2zlnADJD/2tC6E00hgmhUOfEB6greHPAfLRSufHqROIUTkw6E+M3lH0PTQ==}
-    engines: {node: '>= 0.4'}
 
   balanced-match@1.0.2:
     resolution: {integrity: sha512-3oSeUO0TMV67hN1AmbXsK4yaqU7tjiHlbxRDZOpH0KW9+CeX4bRAaX0Anxt0tx2MrpRpWwQaPwIlISEJhYU5Pw==}
@@ -1421,8 +1413,8 @@ packages:
     resolution: {integrity: sha512-XXTUwCvisa5oacNGRP9SfNtYBNAMi+RPwBFmblZEF7N7swHYQS6/Zfk7SRwx4D5j3CH211YNRco1DEMNVfZCnQ==}
     engines: {node: '>=16.0.0'}
 
-  filesize@11.0.42:
-    resolution: {integrity: sha512-pCIelj203+aiMacwIKbtXlj2NFumXZFos6omAc8NpKv6jFKy9LtiiLSM45+pYfdDrxdr7SUP8I86wt8ocLUOLg==}
+  filesize@11.0.45:
+    resolution: {integrity: sha512-+b3miWAGVjBbPK4FRjRU4tNbqMiRPeWqAKgvZAFHm9GDUJQlFPilIve4Rlz3XBybE5OXnjLnnY5Rzo0eyWlh2A==}
     engines: {node: '>= 10.8.0'}
 
   find-up@5.0.0:
@@ -1505,8 +1497,8 @@ packages:
   htmlparser2@10.1.0:
     resolution: {integrity: sha512-VTZkM9GWRAtEpveh7MSF6SjjrpNVNNVJfFup7xTY3UpFtm67foy9HDVXneLtFVt4pMz5kZtgNcvCniNFb1hlEQ==}
 
-  https-proxy-agent@9.1.1:
-    resolution: {integrity: sha512-igOoinoVsf0R90H1SLF8wGERwPU316wY84YtLle2F1qJWt+syUowbhM2mEfuum0mrkKjhmv8Z0Nr9QWtXAyh+Q==}
+  https-proxy-agent@9.1.2:
+    resolution: {integrity: sha512-cYk565KB7W670JX2z21B5gMFQv7I01Rhv5yY6RcZSY6Zbv/D0mLkFKuB2meQw0yDfZdQyQLPZWRhgstUmhICPw==}
     engines: {node: '>= 20'}
 
   iconv-lite@0.6.3:
@@ -1652,8 +1644,8 @@ packages:
   json-schema-traverse@0.4.1:
     resolution: {integrity: sha512-xbbCH5dCYU5T8LcEhhuh7HJ88HXuW3qsI3Y0zOZFKfZEHcpWiHU/Jxzk629Brsab/mMiHQti9wMP+845RPe3Vg==}
 
-  json-schema-traverse@1.0.0:
-    resolution: {integrity: sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==}
+  json-schema-traverse@1.1.0:
+    resolution: {integrity: sha512-//F+WGC8uFp9ueYWUKQhHohF6O7Gud7No1BI/o8OsZ/i/m3AshiQbfgyz3tsTrdpATdM9o8/ngzoK2OmGRGeWw==}
 
   json-stable-stringify-without-jsonify@1.0.1:
     resolution: {integrity: sha512-Bdboy+l7tA3OGW6FjyFHWkP5LuByj1Tk33Ljyq0axyzdk9//JSi2u3fP1QSmd1KNwq6VOKYGlAu87CisVir6Pw==}
@@ -1821,8 +1813,8 @@ packages:
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
 
-  magic-string@1.5.3:
-    resolution: {integrity: sha512-0sEF9Kk18C0lziFk/Dkn8b3q4pCSNp19gNJeWY1FfjMFAjIgq/PgGCq9qzwoTRSVNRkR+lNG0lM7wnsncgmB1w==}
+  magic-string@1.5.4:
+    resolution: {integrity: sha512-h3hh94s2g376Fvz58EmyQopu6y+lwzlFt16iMSfhm8WY9NMCxbBszS/n6vrFU8HwZZOc+INayL+kqTi6wcOtPw==}
 
   magicast@0.5.5:
     resolution: {integrity: sha512-UicdXN8zQ3JHlxVq+28afMXPr1z7WNY6+7EJnzTdQWkTAlMLF5fNCCKxJHBQwGaNGR11581EiQmQzx73+MvszA==}
@@ -1878,8 +1870,8 @@ packages:
   natural-compare@1.4.0:
     resolution: {integrity: sha512-OWND8ei3VtNC9h7V60qff3SVobHr996CTwgxubgyQYEpg290h9J0buyECNNJexkFm5sOajh5G116RYA1c8ZMSw==}
 
-  node-forge@1.5.0:
-    resolution: {integrity: sha512-tgu4P1sZf7VLoFb6MYApMTG1R2wEItBN7GFtY180fgwO7ePGH7yIzRK97YsRiRJJZZTwEFOHnz+naCvz8DJgMQ==}
+  node-forge@1.7.0:
+    resolution: {integrity: sha512-eE8X2Vwr9PRJiSjqY5fNwHJDOd5YWiCYv9x72Ur0NnK5NtqfMdgoKePqTZLgz59fOwdEzM/a/S9IK83AXN08XQ==}
     engines: {node: '>= 6.13.0'}
 
   nth-check@2.1.1:
@@ -1933,8 +1925,8 @@ packages:
     resolution: {integrity: sha512-ua1L4OgXSBdsu1FPb7F3tYH0F48a6kxvod4pLUlGY9COeJAJQNX/sNH2IiEmsxw7lqYiAwrdHMjz1FctOsyDQg==}
     engines: {node: '>=18'}
 
-  package-manager-detector@1.10.0:
-    resolution: {integrity: sha512-FlC7wr4YYRfVyk1E3u3qwi7Vh6qVvPowYkHQSDEoSKCN0o0F7w0TzNfJSBb/1rwEQbU3c96Exx/2vMYiCIx+wQ==}
+  package-manager-detector@1.11.0:
+    resolution: {integrity: sha512-HiGyGKQTLCkHDhTaAMMoxs72r4UeUPJrglRSTrj8QBCFcIQFJVU2jaEt2dMnZbiDFtg/ADjTjQRoXlX2uCrLEg==}
 
   pako@1.0.11:
     resolution: {integrity: sha512-4hLB8Py4zZce5s4yd9XzopqwVv/yGNhV1Bl8NTmCq1763HeK2+EwVTv+leGeL13Dnh2wfbqowVPXCIO0z4taYw==}
@@ -2246,8 +2238,8 @@ packages:
       svelte: ^3.55 || ^4.0.0 || ^5.0.0
       typescript: ^4.9.4 || ^5.0.0 || ^6.0.0 || ^7.1.0-0 || ^7.1.1-0
 
-  svelte@5.63.0:
-    resolution: {integrity: sha512-tCXMsu5zRW6DY8VEoHUhC+FQrrq9zNWW0/TijEaP4RJVYildSl2M5MwWtYyE+NPBS45/sI571jeT6OGDH5Ts5Q==}
+  svelte@5.64.0:
+    resolution: {integrity: sha512-NBYzKfTyB0hUqW0JF5Ql5pLq/gJ4B8srUea1/rKucon2j9zqBiZ0777uJ+3OHoUgTYmbcjo80vzcrt3TMi0x5g==}
     engines: {node: '>=18'}
 
   tailwindcss@4.3.5:
@@ -2602,12 +2594,12 @@ snapshots:
 
   '@antfu/install-pkg@1.1.0':
     dependencies:
-      package-manager-detector: 1.10.0
+      package-manager-detector: 1.11.0
       tinyexec: 1.6.0
 
   '@antfu/install-pkg@2.1.0':
     dependencies:
-      package-manager-detector: 1.10.0
+      package-manager-detector: 1.11.0
       tinyexec: 1.6.0
 
   '@babel/code-frame@7.29.20':
@@ -2685,7 +2677,7 @@ snapshots:
       '@types/node-forge': 1.3.14
       commander: 15.1.0
       debug: 4.4.3(supports-color@7.2.0)
-      node-forge: 1.5.0
+      node-forge: 1.7.0
       split: 1.0.1
     transitivePeerDependencies:
       - supports-color
@@ -2873,19 +2865,19 @@ snapshots:
 
   '@sveltejs/load-config@0.2.4': {}
 
-  '@sveltejs/ts-content-mapper@0.2.2(svelte@5.63.0)(typescript@7.1.2)':
+  '@sveltejs/ts-content-mapper@0.2.2(svelte@5.64.0)(typescript@7.1.2)':
     dependencies:
       '@sveltejs/load-config': 0.2.4
-      svelte2tsx: 0.7.68(svelte@5.63.0)(typescript@7.1.2)
+      svelte2tsx: 0.7.68(svelte@5.64.0)(typescript@7.1.2)
       vscode-jsonrpc: 8.2.1
     transitivePeerDependencies:
       - svelte
       - typescript
 
-  '@sveltejs/vite-plugin-svelte@7.4.0(svelte@5.63.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))':
+  '@sveltejs/vite-plugin-svelte@7.4.0(svelte@5.64.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))':
     dependencies:
       obug: 3.0.0
-      svelte: 5.63.0
+      svelte: 5.64.0
       vite: 8.4.6(@types/node@26.6.12)(jiti@2.7.0)
       vitefu: 1.1.4(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))
 
@@ -2895,7 +2887,7 @@ snapshots:
       enhanced-resolve: 5.27.3
       jiti: 2.7.0
       lightningcss: 1.33.0
-      magic-string: 1.5.3
+      magic-string: 1.5.4
       source-map-js: 1.3.0
       tailwindcss: 4.3.5
 
@@ -3057,10 +3049,10 @@ snapshots:
     dependencies:
       '@types/har-format': 1.2.16
 
-  '@wxt-dev/module-svelte@2.0.5(svelte@5.63.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))(wxt@0.21.5(eslint@9.39.4(jiti@2.7.0)(supports-color@7.2.0))(rolldown@1.6.0)(typescript@7.1.2)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))(web-ext@10.10.0(jiti@2.7.0)(supports-color@7.2.0)))':
+  '@wxt-dev/module-svelte@2.0.5(svelte@5.64.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))(wxt@0.21.5(eslint@9.39.4(jiti@2.7.0)(supports-color@7.2.0))(rolldown@1.6.0)(typescript@7.1.2)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))(web-ext@10.10.0(jiti@2.7.0)(supports-color@7.2.0)))':
     dependencies:
-      '@sveltejs/vite-plugin-svelte': 7.4.0(svelte@5.63.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))
-      svelte: 5.63.0
+      '@sveltejs/vite-plugin-svelte': 7.4.0(svelte@5.64.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))
+      svelte: 5.64.0
       wxt: 0.21.5(eslint@9.39.4(jiti@2.7.0)(supports-color@7.2.0))(rolldown@1.6.0)(typescript@7.1.2)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))(web-ext@10.10.0(jiti@2.7.0)(supports-color@7.2.0))
     transitivePeerDependencies:
       - vite
@@ -3137,7 +3129,7 @@ snapshots:
     dependencies:
       fast-deep-equal: 3.1.5
       fast-uri: 3.1.9
-      json-schema-traverse: 1.0.0
+      json-schema-traverse: 1.1.0
       require-from-string: 2.0.2
 
   ansi-align@3.0.1:
@@ -3156,8 +3148,6 @@ snapshots:
 
   argparse@2.0.1: {}
 
-  aria-query@5.3.1: {}
-
   array-differ@4.0.0: {}
 
   array-union@3.0.1: {}
@@ -3170,8 +3160,6 @@ snapshots:
     dependencies:
       stubborn-fs: 2.0.0
       when-exit: 2.1.5
-
-  axobject-query@4.1.0: {}
 
   balanced-match@1.0.2: {}
 
@@ -3604,7 +3592,7 @@ snapshots:
     dependencies:
       flat-cache: 4.0.1
 
-  filesize@11.0.42: {}
+  filesize@11.0.45: {}
 
   find-up@5.0.0:
     dependencies:
@@ -3690,7 +3678,7 @@ snapshots:
       domutils: 3.2.2
       entities: 7.0.1
 
-  https-proxy-agent@9.1.1(supports-color@7.2.0):
+  https-proxy-agent@9.1.2(supports-color@7.2.0):
     dependencies:
       agent-base: 9.0.1
       debug: 4.4.3(supports-color@7.2.0)
@@ -3797,7 +3785,7 @@ snapshots:
 
   json-schema-traverse@0.4.1: {}
 
-  json-schema-traverse@1.0.0: {}
+  json-schema-traverse@1.1.0: {}
 
   json-stable-stringify-without-jsonify@1.0.1: {}
 
@@ -3955,7 +3943,7 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  magic-string@1.5.3:
+  magic-string@1.5.4:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
@@ -4007,7 +3995,7 @@ snapshots:
 
   natural-compare@1.4.0: {}
 
-  node-forge@1.5.0: {}
+  node-forge@1.7.0: {}
 
   nth-check@2.1.1:
     dependencies:
@@ -4070,7 +4058,7 @@ snapshots:
       registry-url: 6.0.1
       semver: 7.8.6
 
-  package-manager-detector@1.10.0: {}
+  package-manager-detector@1.11.0: {}
 
   pako@1.0.11: {}
 
@@ -4355,7 +4343,7 @@ snapshots:
     dependencies:
       has-flag: 4.0.0
 
-  svelte-check@4.8.2(picomatch@4.0.7)(svelte@5.63.0)(typescript@7.1.2):
+  svelte-check@4.8.2(picomatch@4.0.7)(svelte@5.64.0)(typescript@7.1.2):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@sveltejs/load-config': 0.2.4
@@ -4363,27 +4351,25 @@ snapshots:
       fdir: 6.5.0(picomatch@4.0.7)
       picocolors: 1.1.1
       sade: 1.8.1
-      svelte: 5.63.0
+      svelte: 5.64.0
       typescript: 7.1.2
     transitivePeerDependencies:
       - picomatch
 
-  svelte2tsx@0.7.68(svelte@5.63.0)(typescript@7.1.2):
+  svelte2tsx@0.7.68(svelte@5.64.0)(typescript@7.1.2):
     dependencies:
       dedent-js: 1.0.1
       scule: 1.3.0
-      svelte: 5.63.0
+      svelte: 5.64.0
       typescript: 7.1.2
 
-  svelte@5.63.0:
+  svelte@5.64.0:
     dependencies:
       '@jridgewell/remapping': 2.3.5
       '@jridgewell/sourcemap-codec': 1.6.0
       '@sveltejs/acorn-typescript': 1.0.13(acorn@8.19.2)
       '@types/estree': 1.0.11
       acorn: 8.19.2
-      aria-query: 5.3.1
-      axobject-query: 4.1.0
       devalue: 6.0.4
       esm-env: 1.2.2
       esrap: 2.4.2
@@ -4461,7 +4447,7 @@ snapshots:
       escape-string-regexp: 5.0.0
       estree-walker: 3.0.3
       local-pkg: 1.2.1
-      magic-string: 1.5.3
+      magic-string: 1.5.4
       mlly: 1.8.2
       pathe: 2.0.3
       picomatch: 4.0.7
@@ -4486,7 +4472,7 @@ snapshots:
 
   universalify@2.0.1: {}
 
-  unplugin-icons@24.0.1(rolldown@1.6.0)(svelte@5.63.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0)):
+  unplugin-icons@24.0.1(rolldown@1.6.0)(svelte@5.64.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0)):
     dependencies:
       '@antfu/install-pkg': 1.1.0
       '@iconify/utils': 3.1.8
@@ -4494,7 +4480,7 @@ snapshots:
       obug: 2.2.1
       unplugin: 3.8.0(rolldown@1.6.0)(vite@8.4.6(@types/node@26.6.12)(jiti@2.7.0))
     optionalDependencies:
-      svelte: 5.63.0
+      svelte: 5.64.0
     transitivePeerDependencies:
       - '@farmfe/core'
       - '@rsbuild/core'
@@ -4582,7 +4568,7 @@ snapshots:
       es6-error: 4.1.1
       firefox-profile: 4.7.1
       fx-runner: 1.7.0
-      https-proxy-agent: 9.1.1(supports-color@7.2.0)
+      https-proxy-agent: 9.1.2(supports-color@7.2.0)
       jose: 6.2.19
       jszip: 3.10.2
       multimatch: 8.0.0
@@ -4668,7 +4654,7 @@ snapshots:
       chokidar: 5.0.0
       consola: 3.4.2
       defu: 6.1.7
-      filesize: 11.0.42
+      filesize: 11.0.45
       giget: 3.3.2
       hookable: 6.1.2
       json5: 2.2.3

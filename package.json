@@ -24,7 +24,7 @@
     "@wxt-dev/module-svelte": "^2.0.5",
     "fake-indexeddb": "^6.2.9",
     "happy-dom": "^21.0.4",
-    "svelte": "^5.63.0",
+    "svelte": "^5.64.0",
     "svelte-check": "^4.8.2",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
